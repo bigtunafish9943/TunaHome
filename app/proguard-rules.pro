@@ -11,3 +11,6 @@
 # Keep line numbers, so Settings > Updates > Last problem points at the right place
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# Started by name inside the TV's debugging shell (app_process), so never removed or renamed
+-keep class com.tunastream.home.ShellTool { public static void main(java.lang.String[]); }

@@ -38,10 +38,24 @@ object TwoUp {
     private const val FIRST = "two_up_first"
     private const val SECOND = "two_up_second"
     private const val LAYOUT = "two_up_layout"
+    private const val SOUND = "two_up_sound"
+    private const val ACTIVE = "two_up_active"
+    private const val MUTED = "two_up_muted"
+    private const val OWN = "two_up_own_"
+    private const val CONTROL_OK = "two_up_control_ok"
 
-    /** The first app big and the second small beside it, or both the same size. */
+    /** The first app big and the second small beside it, both the same size, or where they were put. */
     const val BIG_AND_SMALL = 0
     const val HALVES = 1
+    const val OWN_PLACES = 2
+
+    /** Sound from both, only the first, or only the second. */
+    const val SOUND_BOTH = 0
+    const val SOUND_FIRST = 1
+    const val SOUND_SECOND = 2
+
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private fun global(context: Context, key: String): Boolean = try {
         Settings.Global.getInt(context.contentResolver, key, 0) != 0
@@ -56,6 +70,21 @@ object TwoUp {
     fun first(context: Context): String? = Prefs.of(context).getString(FIRST, null)
     fun second(context: Context): String? = Prefs.of(context).getString(SECOND, null)
     fun layout(context: Context): Int = Prefs.of(context).getInt(LAYOUT, BIG_AND_SMALL)
+    fun sound(context: Context): Int = Prefs.of(context).getInt(SOUND, SOUND_BOTH)
+    fun active(context: Context): Boolean = Prefs.of(context).getBoolean(ACTIVE, false)
+
+    /**
+     * Whether TunaHome could use the TV's debugging connection the last time it looked (it's
+     * checked off the main thread whenever Two at once is used; this is for choices on the main one).
+     */
+    fun controlled(context: Context): Boolean = Prefs.of(context).getBoolean(CONTROL_OK, false)
+
+    /** Asks the TV (off the main thread) and remembers the answer. */
+    fun checkControl(context: Context): Boolean {
+        val ok = TvShell.state(context) == TvShell.State.READY
+        Prefs.of(context).edit().putBoolean(CONTROL_OK, ok).apply()
+        return ok
+    }
 
     fun save(context: Context, first: String, second: String, layout: Int) {
         Prefs.of(context).edit().putString(FIRST, first).putString(SECOND, second).putInt(LAYOUT, layout).apply()
@@ -85,13 +114,18 @@ object TwoUp {
         return found.entries.map { it.key to it.value }.sortedBy { it.second.lowercase() }
     }
 
-    /** Where each window goes: 16:9 windows that don't overlap, so neither hides the other. */
-    fun bounds(context: Context, layout: Int): Pair<Rect, Rect> {
+    fun screen(context: Context): Rect {
         val size = Point()
         @Suppress("DEPRECATION")
         (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealSize(size)
-        val w = size.x
-        val h = size.y
+        return Rect(0, 0, size.x, size.y)
+    }
+
+    /** Where each window goes: 16:9 windows that don't overlap, so neither hides the other. */
+    fun bounds(context: Context, layout: Int): Pair<Rect, Rect> {
+        val s = screen(context)
+        val w = s.width()
+        val h = s.height()
         val gap = w / 80
         return if (layout == HALVES) {
             val ww = (w - gap) / 2
@@ -108,6 +142,16 @@ object TwoUp {
         }
     }
 
+    /** Where window [which] (0 the first, 1 the second) is meant to be now. */
+    fun boundsOf(context: Context, which: Int): Rect {
+        val layout = layout(context)
+        val (a, b) = bounds(context, if (layout == HALVES) HALVES else BIG_AND_SMALL)
+        val planned = if (which == 0) a else b
+        if (layout != OWN_PLACES) return planned
+        val own = Prefs.of(context).getString(OWN + which, null)?.split(',')?.mapNotNull { it.toIntOrNull() }
+        return if (own != null && own.size == 4) Rect(own[0], own[1], own[2], own[3]) else planned
+    }
+
     private fun options(mode: Int, bounds: Rect?): Bundle? {
         val options = ActivityOptions.makeBasic()
         try {
@@ -119,6 +163,137 @@ object TwoUp {
         if (bounds != null) options.setLaunchBounds(bounds)
         return options.toBundle()
     }
+
+    // ------------------------------------------------------------------ with the TV's debugging connection
+
+    /** Opens [pkg] the ordinary way and waits for its window to be there; its task, or null. */
+    private fun openAndFind(context: Context, pkg: String): TvControl.Task? {
+        TvControl.taskOf(context, pkg)?.let { return it }
+        val pm = context.packageManager
+        val intent = (pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg)) ?: return null
+        try {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            return null
+        }
+        repeat(20) {
+            Thread.sleep(300)
+            TvControl.taskOf(context, pkg)?.let { return it }
+        }
+        return null
+    }
+
+    private fun failed(context: Context, pkg: String) = main.post {
+        Toast.makeText(context, context.getString(R.string.open_failed, label(context, pkg)), Toast.LENGTH_LONG).show()
+    }
+
+    /** Both apps in their windows, open or not, then the sound as chosen; false if the TV can't be controlled. */
+    private fun startControlled(context: Context, first: String, second: String): Boolean {
+        if (!checkControl(context)) return false
+        if (!ready(context)) TvControl.allowWindows(context)
+        val placed = ArrayList<Int>()
+        for ((which, pkg) in listOf(1 to second, 0 to first)) {
+            val task = openAndFind(context, pkg)
+            if (task == null) {
+                failed(context, pkg)
+                continue
+            }
+            if (task.mode != TvControl.WINDOW) TvControl.setMode(context, task.id, TvControl.WINDOW)
+            TvControl.place(context, task.id, boundsOf(context, which))
+            placed.add(task.id)
+        }
+        // The first gets the remote
+        placed.lastOrNull()?.let { TvControl.front(context, it) }
+        Prefs.of(context).edit().putBoolean(ACTIVE, true).apply()
+        applySound(context)
+        return true
+    }
+
+    /** Puts both windows where the layout says (or where they were put). */
+    private fun applyPlaces(context: Context) {
+        val tasks = TvControl.tasks(context) ?: return
+        for ((which, pkg) in listOf(0 to first(context), 1 to second(context))) {
+            val task = tasks.firstOrNull { it.pkg == pkg } ?: continue
+            if (task.mode != TvControl.WINDOW) TvControl.setMode(context, task.id, TvControl.WINDOW)
+            TvControl.place(context, task.id, boundsOf(context, which))
+        }
+    }
+
+    private fun applySound(context: Context) {
+        val a = first(context) ?: return
+        val b = second(context) ?: return
+        val sound = sound(context)
+        val muted = HashSet<String>()
+        TvControl.setSound(context, a, sound != SOUND_SECOND)
+        if (sound == SOUND_SECOND) muted.add(a)
+        TvControl.setSound(context, b, sound != SOUND_FIRST)
+        if (sound == SOUND_FIRST) muted.add(b)
+        Prefs.of(context).edit().putStringSet(MUTED, muted).apply()
+    }
+
+    /** Every app TunaHome muted gets its sound back (Two at once off, or found off at start-up). */
+    fun unmuteAll(context: Context) {
+        val muted = Prefs.of(context).getStringSet(MUTED, emptySet()) ?: emptySet()
+        if (muted.isEmpty()) return
+        val left = HashSet<String>()
+        for (pkg in muted) if (!TvControl.setSound(context, pkg, true)) left.add(pkg)
+        Prefs.of(context).edit().putStringSet(MUTED, left).apply()
+    }
+
+    /** At start-up: an app muted for Two at once that is no longer on gets its sound back. */
+    fun tidyUp(context: Context) {
+        if (active(context)) return
+        val app = context.applicationContext
+        worker.execute { if (TvShell.state(app) == TvShell.State.READY) unmuteAll(app) }
+    }
+
+    /** Which one has the sound; kept for next time. */
+    fun setSound(context: Context, sound: Int) {
+        Prefs.of(context).edit().putInt(SOUND, sound).apply()
+        val app = context.applicationContext
+        worker.execute { if (active(app)) applySound(app) }
+    }
+
+    fun setLayout(context: Context, layout: Int) {
+        Prefs.of(context).edit().putInt(LAYOUT, layout).apply()
+        val app = context.applicationContext
+        worker.execute { if (active(app)) applyPlaces(app) }
+    }
+
+    /** The two swap places (and the remote and sound go with the apps). */
+    fun swap(context: Context) {
+        val p = Prefs.of(context)
+        val a = first(context) ?: return
+        val b = second(context) ?: return
+        val ownA = p.getString(OWN + 0, null)
+        val ownB = p.getString(OWN + 1, null)
+        val sound = when (sound(context)) {
+            SOUND_FIRST -> SOUND_SECOND
+            SOUND_SECOND -> SOUND_FIRST
+            else -> SOUND_BOTH
+        }
+        p.edit().putString(FIRST, b).putString(SECOND, a).putString(OWN + 0, ownB).putString(OWN + 1, ownA)
+            .putInt(SOUND, sound).apply()
+        val app = context.applicationContext
+        worker.execute { if (active(app)) applyPlaces(app) }
+    }
+
+    /** Window [which] moved or resized with the remote: there it stays (off the main thread). */
+    fun place(context: Context, which: Int, r: Rect) {
+        val p = Prefs.of(context)
+        if (layout(context) != OWN_PLACES) {
+            // The other window keeps the place it has now
+            val other = 1 - which
+            val keep = boundsOf(context, other)
+            p.edit().putString(OWN + other, "${keep.left},${keep.top},${keep.right},${keep.bottom}").putInt(LAYOUT, OWN_PLACES).apply()
+        }
+        p.edit().putString(OWN + which, "${r.left},${r.top},${r.right},${r.bottom}").apply()
+        val pkg = (if (which == 0) first(context) else second(context)) ?: return
+        val task = TvControl.taskOf(context, pkg) ?: return
+        TvControl.place(context, task.id, r)
+    }
+
+    // ------------------------------------------------------------------ without it: opening apps in windows
 
     /** Apps TunaHome put in a window, until they're opened full screen again, and since when. */
     private const val WINDOWED = "two_up_windowed"
@@ -137,18 +312,23 @@ object TwoUp {
         Prefs.of(context).edit().putStringSet(WINDOWED, pkgs).putLong(WINDOWED_BOOT, bootMinute()).apply()
     }
 
-    private val main = android.os.Handler(android.os.Looper.getMainLooper())
-
     /**
-     * An app keeps the window it was opened in for as long as Android keeps it, even when opened
-     * again normally, so opening one of Two at once's apps from TunaHome brings a new copy of it
-     * full screen. An app that allows only one copy can't be moved: it stays in its window until
-     * it's closed (Force stop) or the TV restarts, which the toast says. True when it was opened.
+     * Opening one of Two at once's apps from TunaHome brings it back full screen. With the TV's
+     * debugging connection its own window simply goes full screen (with its sound back); without
+     * it, a new copy of it opens full screen, except for an app that allows only one copy, which
+     * stays in its window until it's closed (the toast says). True when it was taken care of.
      */
     fun takeBack(context: Context, pkg: String): Boolean {
+        val app = context.applicationContext
+        if (controlled(app) && (active(app) || pkg in (Prefs.of(app).getStringSet(MUTED, emptySet()) ?: emptySet()))) {
+            if (pkg != first(app) && pkg != second(app)) return false
+            worker.execute {
+                if (!endControlled(app, pkg)) main.post { openNormally(app, pkg) }
+            }
+            return true
+        }
         val set = windowed(context)
         if (pkg !in set || !ready(context)) return false
-        val app = context.applicationContext
         if (onlyOneCopy(app, pkg)) {
             Toast.makeText(app, app.getString(R.string.two_up_stuck, label(app, pkg)), Toast.LENGTH_LONG).show()
             return false
@@ -157,6 +337,16 @@ object TwoUp {
         set.remove(pkg)
         setWindowed(app, set)
         return true
+    }
+
+    private fun openNormally(context: Context, pkg: String) {
+        val pm = context.packageManager
+        val intent = (pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg)) ?: return
+        try {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            Log.w(TAG, "Two at once: couldn't open $pkg: $e")
+        }
     }
 
     /**
@@ -187,16 +377,16 @@ object TwoUp {
         }
     }
 
-    /** Opens both: the second first, so the first ends up with the remote. */
-    fun start(context: Context, first: String, second: String, layout: Int, done: () -> Unit = {}): Boolean {
+    /** The old way: each app opened in its window (an app already open full screen may stay so). */
+    private fun startByOpening(context: Context, first: String, second: String, layout: Int, done: () -> Unit): Boolean {
         if (!ready(context)) return false
-        val (big, small) = bounds(context, layout)
+        val (big, small) = bounds(context, if (layout == HALVES) HALVES else BIG_AND_SMALL)
         setWindowed(context, windowed(context) + setOf(first, second))
         if (!launch(context, second, MODE_FREEFORM, small, newTask = true)) {
             Toast.makeText(context, context.getString(R.string.open_failed, label(context, second)), Toast.LENGTH_LONG).show()
             return false
         }
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+        main.postDelayed({
             if (!launch(context, first, MODE_FREEFORM, big, newTask = true)) {
                 Toast.makeText(context, context.getString(R.string.open_failed, label(context, first)), Toast.LENGTH_LONG).show()
             }
@@ -208,41 +398,97 @@ object TwoUp {
         return true
     }
 
+    /**
+     * Both apps back full screen with their sound, [inFront] in front (off the main thread). False
+     * when [inFront] isn't open, so it should be opened the ordinary way.
+     */
+    private fun endControlled(context: Context, inFront: String): Boolean {
+        val tasks = TvControl.tasks(context) ?: emptyList()
+        val pkgs = listOfNotNull(first(context), second(context), inFront).distinct()
+        for (pkg in pkgs.filter { it != inFront } + inFront) {
+            val task = tasks.firstOrNull { it.pkg == pkg } ?: continue
+            if (task.mode != TvControl.FULL_SCREEN) TvControl.setMode(context, task.id, TvControl.FULL_SCREEN)
+        }
+        val front = tasks.firstOrNull { it.pkg == inFront }
+        front?.let { TvControl.front(context, it.id) }
+        unmuteAll(context)
+        Prefs.of(context).edit().putBoolean(ACTIVE, false).apply()
+        return front != null
+    }
+
+    // ------------------------------------------------------------------ for the menu, shortcuts and the phone
+
+    /**
+     * Opens both, each in its window: through the TV's debugging connection when TunaHome may use
+     * it (apps already open move into their windows too), otherwise by opening them in windows.
+     * [done] on the main thread after; [notReady] if neither way can work yet.
+     */
+    fun start(context: Context, first: String, second: String, layout: Int, done: () -> Unit = {}, notReady: () -> Unit = {}) {
+        val app = context.applicationContext
+        worker.execute {
+            val controlled = startControlled(app, first, second)
+            main.post {
+                if (controlled) {
+                    done()
+                } else if (!startByOpening(app, first, second, layout, done)) {
+                    notReady()
+                }
+            }
+        }
+    }
+
     /** Gives the remote to one of the two (it comes to the front, in its own window). */
     fun focus(context: Context, which: Int) {
-        val first = first(context) ?: return
-        val second = second(context) ?: return
-        val (big, small) = bounds(context, layout(context))
-        // The window that's already there comes to the front
-        if (which == 0) launch(context, first, MODE_FREEFORM, big, newTask = false)
-        else launch(context, second, MODE_FREEFORM, small, newTask = false)
+        val app = context.applicationContext
+        val pkg = (if (which == 0) first(app) else second(app)) ?: return
+        worker.execute {
+            val task = if (controlled(app) || checkControl(app)) TvControl.taskOf(app, pkg) else null
+            if (task != null) {
+                TvControl.front(app, task.id)
+            } else {
+                // The window that's already there comes to the front
+                val (big, small) = bounds(app, if (layout(app) == HALVES) HALVES else BIG_AND_SMALL)
+                main.post { launch(app, pkg, MODE_FREEFORM, if (which == 0) big else small, newTask = false) }
+            }
+        }
     }
 
     /**
-     * Back to one app, full screen, as a new copy; the other is stopped once it's out of sight,
-     * so its window doesn't keep playing behind. An app that allows only one copy stays in its
-     * window (see [takeBack]).
+     * Two at once off: both apps back full screen, with their sound, the first in front. Without
+     * the TV's debugging connection, the first opens full screen as a new copy and the other is
+     * stopped once it's out of sight.
      */
     fun end(context: Context) {
         val app = context.applicationContext
         val keep = first(app) ?: return
         val other = second(app)?.takeIf { it != keep }
-        if (!takeBack(app, keep)) launch(app, keep, MODE_FULLSCREEN, null, newTask = false)
-        if (other != null) {
-            main.postDelayed({
-                try {
-                    (app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).killBackgroundProcesses(other)
-                } catch (e: Exception) {
-                    // Not allowed now: it stays paused behind
+        worker.execute {
+            if (checkControl(app)) {
+                endControlled(app, keep)
+                main.post { Toast.makeText(app, R.string.two_up_off_done, Toast.LENGTH_LONG).show() }
+                return@execute
+            }
+            main.post {
+                Prefs.of(app).edit().putBoolean(ACTIVE, false).apply()
+                if (!takeBack(app, keep)) launch(app, keep, MODE_FULLSCREEN, null, newTask = false)
+                if (other != null) {
+                    main.postDelayed({
+                        try {
+                            (app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).killBackgroundProcesses(other)
+                        } catch (e: Exception) {
+                            // Not allowed now: it stays paused behind
+                        }
+                    }, 3000)
                 }
-            }, 3000)
+            }
         }
     }
 }
 
 /**
  * The Two at once menu (a shortcut, the phone remote, TunaHome settings): start the two apps,
- * choose them, move the remote between them, or go back to one.
+ * choose them, which one has the remote and the sound, how they sit, moving and resizing either
+ * one, and back to full screen.
  */
 class TwoUpActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -253,10 +499,7 @@ class TwoUpActivity : Activity() {
         val second = intent.getStringExtra(EXTRA_SECOND)
         if (first != null && second != null) {
             TwoUp.save(this, first, second, intent.getIntExtra(EXTRA_LAYOUT, TwoUp.BIG_AND_SMALL))
-            if (!TwoUp.start(this, first, second, TwoUp.layout(this)) { finish() }) {
-                Toast.makeText(this, R.string.two_up_not_ready_short, Toast.LENGTH_LONG).show()
-                finish()
-            }
+            begin(first, second, TwoUp.layout(this))
             return
         }
         if (intent.getBooleanExtra(EXTRA_END, false)) {
@@ -264,21 +507,29 @@ class TwoUpActivity : Activity() {
             finish()
             return
         }
-        if (!TwoUp.ready(this)) setup() else menu()
+        // Whether TunaHome may use the TV's debugging connection decides what the menu offers
+        kotlin.concurrent.thread(name = "TunaHome two at once") {
+            val controlled = TwoUp.checkControl(this)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (!controlled && !TwoUp.ready(this)) setup() else menu(controlled)
+            }
+        }
     }
 
-    /** The two settings aren't on: how to turn them on, and off again. */
+    private fun begin(first: String, second: String, layout: Int) {
+        TwoUp.start(this, first, second, layout, done = { finish() }, notReady = {
+            Toast.makeText(this, R.string.two_up_not_ready_short, Toast.LENGTH_LONG).show()
+            finish()
+        })
+    }
+
+    /** Neither way works yet: the debugging connection (best), or the two developer settings. */
     private fun setup() {
         QuietDialog.Builder(this)
             .setTitle(R.string.two_up_title)
-            .setMessage(R.string.two_up_setup)
-            .setPositiveButton(R.string.two_up_open_developer) { _, _ ->
-                try {
-                    startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                } catch (e: Exception) {
-                    Toast.makeText(this, R.string.two_up_no_developer, Toast.LENGTH_LONG).show()
-                }
-            }
+            .setMessage(getText(R.string.two_up_setup_control))
+            .setPositiveButton(R.string.tv_control_title) { _, _ -> TvControlActivity.open(this) }
             .setNegativeButton(R.string.cancel, null)
             .setOnDismissListener { finish() }
             .show()
@@ -286,7 +537,7 @@ class TwoUpActivity : Activity() {
 
     private var staying = false
 
-    private fun menu() {
+    private fun menu(controlled: Boolean) {
         val first = TwoUp.first(this)
         val second = TwoUp.second(this)
         val labels = ArrayList<String>()
@@ -294,22 +545,51 @@ class TwoUpActivity : Activity() {
         if (first != null && second != null) {
             val a = TwoUp.label(this, first)
             val b = TwoUp.label(this, second)
-            labels.add(getString(R.string.two_up_start, a, b))
-            actions.add {
-                staying = true
-                if (!TwoUp.start(this, first, second, TwoUp.layout(this)) { finish() }) finish()
+            val on = TwoUp.active(this)
+            if (!on || !controlled) {
+                labels.add(getString(R.string.two_up_start, a, b))
+                actions.add {
+                    staying = true
+                    begin(first, second, TwoUp.layout(this))
+                }
             }
             labels.add(getString(R.string.two_up_remote_to, a))
             actions.add { TwoUp.focus(this, 0) }
             labels.add(getString(R.string.two_up_remote_to, b))
             actions.add { TwoUp.focus(this, 1) }
-            labels.add(getString(R.string.two_up_end, a))
+            if (controlled) {
+                val sounds = arrayOf(getString(R.string.two_up_sound_both), getString(R.string.two_up_sound_only, a),
+                    getString(R.string.two_up_sound_only, b))
+                labels.add(getString(R.string.two_up_sound, sounds[TwoUp.sound(this).coerceIn(0, 2)]))
+                actions.add {
+                    staying = true
+                    pickOne(getString(R.string.two_up_sound_title), sounds, TwoUp.sound(this)) { TwoUp.setSound(this, it) }
+                }
+                val layouts = arrayOf(getString(R.string.two_up_big_small), getString(R.string.two_up_halves), getString(R.string.two_up_own))
+                labels.add(getString(R.string.two_up_layout, layouts[TwoUp.layout(this).coerceIn(0, 2)]))
+                actions.add {
+                    staying = true
+                    pickOne(getString(R.string.two_up_pick_layout), layouts, TwoUp.layout(this)) { TwoUp.setLayout(this, it) }
+                }
+                labels.add(getString(R.string.two_up_swap))
+                actions.add { TwoUp.swap(this) }
+                labels.add(getString(R.string.two_up_move, a))
+                actions.add { TwoUpMoveActivity.open(this, 0) }
+                labels.add(getString(R.string.two_up_move, b))
+                actions.add { TwoUpMoveActivity.open(this, 1) }
+            }
+            labels.add(getString(R.string.two_up_off))
             actions.add { TwoUp.end(this) }
         }
         labels.add(getString(R.string.two_up_choose))
         actions.add {
             staying = true
             choose()
+        }
+        if (!controlled) {
+            // Mute, move and resize, and apps already open, need the TV's debugging connection
+            labels.add(getString(R.string.two_up_more))
+            actions.add { TvControlActivity.open(this) }
         }
         labels.add(getString(R.string.two_up_undo_title))
         actions.add {
@@ -332,7 +612,7 @@ class TwoUpActivity : Activity() {
                 pick(getString(R.string.two_up_pick_layout),
                     listOf(getString(R.string.two_up_big_small), getString(R.string.two_up_halves))) { layout ->
                     TwoUp.save(this, apps[a].first, apps[b].first, layout)
-                    if (!TwoUp.start(this, apps[a].first, apps[b].first, layout) { finish() }) finish()
+                    begin(apps[a].first, apps[b].first, layout)
                 }
             }
         }
@@ -347,6 +627,18 @@ class TwoUpActivity : Activity() {
                 then(which)
             }
             .setOnDismissListener { if (!picked) finish() }
+            .show()
+    }
+
+    /** One of a few (sound, layout), then this goes. */
+    private fun pickOne(title: String, choices: Array<String>, current: Int, then: (Int) -> Unit) {
+        QuietDialog.Builder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(choices, current) { dialog, which ->
+                then(which)
+                dialog.dismiss()
+            }
+            .setOnDismissListener { finish() }
             .show()
     }
 

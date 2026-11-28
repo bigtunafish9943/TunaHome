@@ -78,6 +78,9 @@ class HomeButtonService : AccessibilityService() {
         hotkeys.reset()
         // A stream in front: the website corner steps aside until it's gone
         SiteCorner.streamInFront(!on)
+        // The stream is gone: a controller TunaReceive borrowed comes back (TunaReceive says so
+        // itself too; this is in case it couldn't)
+        if (on) XboxPad.takeBack(this, 3000)
     }
 
     /** Shortcuts on Home and Back that work everywhere. */
@@ -121,6 +124,10 @@ class HomeButtonService : AccessibilityService() {
         guardHandler.postDelayed(guardTick, GUARD_TICK_MS)
         pcLink.start()
         PhoneRemote.start(this)
+        // A controller in Xbox mode, which this TV has no driver for
+        XboxPad.attach(this)
+        // An app left muted by Two at once gets its sound back
+        TwoUp.tidyUp(this)
         // The website corner, if it was showing before
         android.os.Handler(mainLooper).postDelayed({ SiteCorner.show() }, 4000)
         registerReceiver(wakeReceiver, android.content.IntentFilter(Intent.ACTION_SCREEN_ON).apply {
@@ -138,6 +145,7 @@ class HomeButtonService : AccessibilityService() {
         pointer.off(false)
         PhoneRemote.stop()
         SiteCorner.remove()
+        XboxPad.detach(this)
         if (running === this) {
             running = null
         }

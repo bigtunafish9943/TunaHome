@@ -163,9 +163,14 @@ object TvShell {
 
     // ------------------------------------------------------------------ connecting
 
-    private class Connection(val socket: Socket, val input: DataInputStream, val output: OutputStream) : AutoCloseable {
+    class Connection internal constructor(val socket: Socket, val input: DataInputStream, val output: OutputStream) : java.io.Closeable {
         /** Each command's stream has its own number on TunaHome's side. */
         var streams = 0
+
+        /** One message at a time, whichever thread sends it. */
+        fun send(command: Int, arg0: Int, arg1: Int, data: ByteArray = ByteArray(0)) {
+            synchronized(output) { TvShell.send(output, command, arg0, arg1, data) }
+        }
 
         override fun close() {
             try {
@@ -255,6 +260,116 @@ object TvShell {
                 }
             }
         }
+    }
+
+
+    /**
+     * A command that keeps running (TunaHome's helper, the controller's pad): what's written goes
+     * to its input, and its output comes back a line at a time. It ends when closed, or when the
+     * command or the connection does; then [open] is false.
+     */
+    class Stream internal constructor(private val connection: Connection, private val local: Int) : java.io.Closeable {
+        @Volatile private var remote = 0
+        @Volatile var open = true
+            private set
+        private val canWrite = java.util.concurrent.Semaphore(0)
+        private val lines = java.util.concurrent.LinkedBlockingQueue<String>()
+        private val partial = StringBuilder()
+
+        init {
+            Thread({ readLoop() }, "TunaHome TV shell").apply { isDaemon = true }.start()
+        }
+
+        private fun readLoop() {
+            try {
+                connection.socket.soTimeout = 0
+                while (open) {
+                    val m = receive(connection.input)
+                    if (m.arg1 != local) continue
+                    when (m.command) {
+                        A_OKAY -> {
+                            remote = m.arg0
+                            canWrite.release()
+                        }
+                        A_WRTE -> {
+                            collect(m.data)
+                            connection.send(A_OKAY, local, m.arg0)
+                        }
+                        A_CLSE -> break
+                    }
+                }
+            } catch (e: Exception) {
+                // The command or the connection ended
+            }
+            open = false
+            canWrite.release(1000)
+            lines.offer(END)
+            connection.close()
+        }
+
+        private fun collect(data: ByteArray) {
+            partial.append(String(data, Charsets.UTF_8))
+            while (true) {
+                val end = partial.indexOf("\n")
+                if (end < 0) break
+                lines.offer(partial.substring(0, end).trimEnd('\r'))
+                partial.delete(0, end + 1)
+            }
+        }
+
+        /** Sends to the command's input, once the TV has taken the last piece; false if it has ended. */
+        fun write(data: ByteArray): Boolean {
+            if (!open) return false
+            if (!canWrite.tryAcquire(3, java.util.concurrent.TimeUnit.SECONDS) || !open) return false
+            return try {
+                connection.send(A_WRTE, local, remote, data)
+                true
+            } catch (e: Exception) {
+                close()
+                false
+            }
+        }
+
+        fun writeLine(line: String) = write((line + "\n").toByteArray())
+
+        /** The next line of output, or null when there's none within [timeoutMs] or the command has ended. */
+        fun readLine(timeoutMs: Long): String? {
+            val line = lines.poll(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) ?: return null
+            if (line === END) {
+                lines.offer(END)
+                return null
+            }
+            return line
+        }
+
+        override fun close() {
+            if (!open) return
+            open = false
+            try {
+                connection.send(A_CLSE, local, remote)
+            } catch (e: Exception) {
+                // Already gone
+            }
+            connection.close()
+        }
+
+        private companion object {
+            val END = String(charArrayOf('\u0000'))
+        }
+    }
+
+    /**
+     * Starts a command that keeps running ("exec:" has no terminal in between, so input and
+     * output pass through as they are); null when the shell can't be used (off the main thread).
+     */
+    fun open(context: Context, command: String): Stream? = try {
+        val connection = connect(context, 0)
+        val local = ++connection.streams
+        connection.send(A_OPEN, local, 0, "exec:$command\u0000".toByteArray())
+        Stream(connection, local)
+    } catch (e: Exception) {
+        Log.w(TAG, "TV shell: $command: $e")
+        null
     }
 
     // ------------------------------------------------------------------ for the rest of TunaHome

@@ -226,38 +226,102 @@ if [ "$(echo "$two_apps" | tr ',' '\n' | grep -c .)" -ge 2 ]; then
   if tasks | head -3 | grep "$app1" | grep -q "mode=fullscreen"; then two_up="$two_up; reopening full screen worked"; else two_up="$two_up; reopening full screen did NOT work"; fi
   clear_tasks "$pat"
 
-  # What the TV's own debugging shell can do with windows (what TunaHome will ask it for)
-  echo "== Shell: what am says about stacks and tasks"
-  adb shell am help 2>/dev/null | tr -d '\r' | grep -E '^  (stack|task) ' -A1 | head -60
-  stacks() { adb shell am stack list | tr -d '\r' | grep -E "taskId|RootTask|Stack id" | grep -vE "launcher|home|systemui" | head -8; }
-  task_of() { adb shell dumpsys activity activities | tr -d '\r' | grep -E '^    \* Task\{' | grep "$1" | grep -oE '#[0-9]+' | head -1 | tr -d '#'; }
-  echo "== Halves layout, fresh:"; home two_at_once "$app1,$app2,1"; sleep 6; stacks
-  clear_tasks "$pat"; sleep 2
-  adb shell monkey -p "$app1" -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null 2>&1; sleep 4
-  id1=$(task_of "$app1"); echo "== $app1 is task $id1:"; stacks
-  echo "== E1 am start --windowingMode 5 on the open app:"
-  adb shell am start --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p "$app1" 2>&1 | tr -d '\r' | tail -2; sleep 3; stacks
-  echo "== E2 am start --task $id1 --windowingMode 5:"
-  adb shell am start --task "$id1" --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p "$app1" 2>&1 | tr -d '\r' | tail -2; sleep 3; stacks
-  echo "== E3 am task resize $id1 100 100 1000 606:"
-  adb shell am task resize "$id1" 100 100 1000 606 2>&1 | tr -d '\r' | tail -2; sleep 2; stacks
-  echo "== E3b am task resize $id1 100,100,1000,606:"
-  adb shell am task resize "$id1" 100,100,1000,606 2>&1 | tr -d '\r' | tail -2; sleep 2; stacks
-  sid=$(adb shell am stack list | tr -d '\r' | grep "taskId=$id1:" -B1 | grep -oE '(RootTask|Stack) id=[0-9]+' | grep -oE '[0-9]+' | head -1)
-  echo "== E4 am stack resize $sid 200 150 1100 656:"
-  adb shell am stack resize "$sid" 200 150 1100 656 2>&1 | tr -d '\r' | tail -2; sleep 2; stacks
-  echo "== E5 back to full screen with am start --task $id1 --windowingMode 1:"
-  adb shell am start --task "$id1" --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p "$app1" 2>&1 | tr -d '\r' | tail -2; sleep 3; stacks
-  echo "== E6 dumpsys window mode of $app1:"; tasks | grep "$app1"
-  echo "== E7 appops PLAY_AUDIO:"
-  adb shell appops set "$app1" PLAY_AUDIO ignore; adb shell appops get "$app1" PLAY_AUDIO | tr -d '\r'
-  adb shell appops set "$app1" PLAY_AUDIO allow; adb shell appops get "$app1" PLAY_AUDIO | tr -d '\r'
-  echo "== E8 force-stop $app2 then fresh in a window:"
-  adb shell am force-stop "$app2"; sleep 1
-  adb shell am start --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p "$app2" 2>&1 | tr -d '\r' | tail -2; sleep 3; stacks
   clear_tasks "$pat"
 fi
 echo "Two at once: $two_up"
+
+# TunaHome's helper inside the TV's debugging shell: an app already open full screen (one that
+# allows only one copy of itself) into a window, placed, and back to full screen
+apk=$(adb shell pm path "$PKG" | tr -d '\r' | sed 's/^package://' | head -1)
+helper() { printf '%s\nquit\n' "$@" | adb shell "CLASSPATH=$apk app_process /system/bin com.tunastream.home.ShellTool serve" 2>&1 | tr -d '\r'; }
+helper_check="not tried"
+if [ -n "${app2:-}" ]; then
+  adb shell monkey -p "$app2" -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null 2>&1; sleep 4
+  echo "== Helper: tasks"; helper tasks | tee "$OUT/helper-tasks.txt"
+  tid=$(grep -E "^task [0-9]+ $app2 " "$OUT/helper-tasks.txt" | head -1 | cut -d' ' -f2)
+  if [ -n "$tid" ]; then
+    echo "== Helper: $app2 (task $tid) into a window at 960,270-1920,810, then back"
+    helper "mode $tid 5" "place $tid 960 270 1920 810" tasks | tee "$OUT/helper-window.txt"
+    helper "mode $tid 1" tasks | tee "$OUT/helper-full.txt"
+    if grep -qE "^task $tid $app2 5 960 270 1920 810" "$OUT/helper-window.txt" && grep -qE "^task $tid $app2 1 " "$OUT/helper-full.txt"; then
+      helper_check="an open one-copy app went into a window, was placed exactly, and went back full screen"
+    else
+      helper_check="did NOT move the window as asked (see helper-*.txt)"
+    fi
+  else
+    helper_check="couldn't find $app2's task"
+  fi
+  clear_tasks "$pat"
+fi
+echo "Helper: $helper_check"
+adb shell settings put global enable_freeform_support 0
+adb shell settings put global force_resizable_activities 0
+
+# The controller TunaHome hands Android for an adapter in Xbox mode: registered through the TV's
+# own hid tool with TunaHome's descriptor, it must be an Xbox 360 gamepad to Android
+desc='"0x05","0x01","0x09","0x05","0xa1","0x01","0x05","0x09","0x19","0x01","0x29","0x10","0x15","0x00","0x25","0x01","0x75","0x01","0x95","0x10","0x81","0x02","0x05","0x01","0x09","0x39","0x15","0x00","0x25","0x07","0x35","0x00","0x46","0x3b","0x01","0x65","0x14","0x75","0x04","0x95","0x01","0x81","0x42","0x65","0x00","0x45","0x00","0x75","0x04","0x95","0x01","0x81","0x03","0x09","0x30","0x09","0x31","0x09","0x33","0x09","0x34","0x16","0x00","0x80","0x26","0xff","0x7f","0x75","0x10","0x95","0x04","0x81","0x02","0x09","0x32","0x09","0x35","0x15","0x00","0x26","0xff","0x00","0x75","0x08","0x95","0x02","0x81","0x02","0xc0"'
+{
+  echo "{\"id\":\"1\",\"command\":\"register\",\"name\":\"Xbox 360 Controller (TunaHome)\",\"vid\":\"0x045e\",\"pid\":\"0x028e\",\"bus\":\"usb\",\"descriptor\":[$desc]}"
+  echo '{"id":"1","command":"delay","duration":"8000"}'
+} | timeout 15 adb shell hid - > "$OUT/hid.txt" 2>&1 &
+sleep 5
+adb shell dumpsys input | tr -d '\r' | grep -A40 "Xbox 360 Controller (TunaHome)" | head -60 > "$OUT/pad.txt"
+wait
+pad_check=""
+grep -q "Vendor_045e_Product_028e.kl" "$OUT/pad.txt" && pad_check="$pad_check xbox-layout"
+grep -qiE "Sources: .*GAMEPAD|Sources: 0x0100[0-9a-f]*" "$OUT/pad.txt" && pad_check="$pad_check gamepad"
+grep -q "LTRIGGER" "$OUT/pad.txt" && grep -q "RTRIGGER" "$OUT/pad.txt" && pad_check="$pad_check triggers"
+echo "== Pad as Android sees it:"; head -40 "$OUT/pad.txt"; cat "$OUT/hid.txt" | head -5
+echo "Xbox pad:${pad_check:- NOT recognised}"
+
+# TunaHome's own connection to the TV's debugging shell, as a viewer sets it up: Control the TV,
+# Connect, then the TV's "Always allow". On the emulator the shell's port is reached through adb.
+tap_text() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  local b
+  b=$(adb shell cat /sdcard/ui.xml | tr -d '\r' | tr '>' '\n' | grep -iE "text=\"($1)\"" | head -1 \
+    | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE '[0-9]+' | paste -sd' ')
+  if [ -n "$b" ]; then
+    set -- $b
+    adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+    echo "tapped"
+  else
+    echo "not found"
+  fi
+}
+control_check="not tried"
+adb reverse tcp:5555 tcp:5555 && echo "reverse ok"
+home tv_control; sleep 4
+echo "Connect: $(tap_text 'Connect')"; sleep 4
+shot 27-tv-asks 1
+echo "Always allow: $(tap_text 'Always allow.*')"; sleep 1
+echo "OK: $(tap_text 'OK|Allow')"; sleep 6
+if [ "$(adb shell settings get global enable_freeform_support | tr -d '\r')" = "1" ]; then
+  control_check="connected (it turned the window settings on itself)"
+  if [ -n "${app2:-}" ]; then
+    adb shell monkey -p "$app2" -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null 2>&1; sleep 4
+    echo "== Two at once through the connection, $app2 already open full screen:"
+    home two_at_once "$app1,$app2,1"; sleep 10; tasks
+    shot 28-two-at-once-controlled 1
+    if [ "$(tasks | grep -E "$app1|$app2" | grep -c 'mode=freeform')" -ge 2 ]; then
+      control_check="$control_check; both apps in windows"
+    else
+      control_check="$control_check; NOT both in windows"
+    fi
+    home two_at_once end; sleep 8; tasks
+    if tasks | grep -E "$app1|$app2" | grep -q 'mode=freeform'; then
+      control_check="$control_check; turning off did NOT put both back full screen"
+    else
+      control_check="$control_check; turning off put both back full screen"
+    fi
+    clear_tasks "$pat"
+  fi
+else
+  control_check="NOT connected"
+  adb logcat -d | grep -E "TunaHome.*TV (shell|control)" | tail -5
+fi
+echo "Control the TV: $control_check"
+adb reverse --remove-all || true
 adb shell settings put global enable_freeform_support 0
 adb shell settings put global force_resizable_activities 0
 adb shell am start -n "$PKG/.HomeActivity" > /dev/null
@@ -315,18 +379,11 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     echo "" >> "$GITHUB_STEP_SUMMARY"
     echo "Two at once on the emulator: $two_up." >> "$GITHUB_STEP_SUMMARY"
     echo "" >> "$GITHUB_STEP_SUMMARY"
+    echo "Window helper: $helper_check. Xbox pad:${pad_check:- not recognised}. Control the TV: $control_check." >> "$GITHUB_STEP_SUMMARY"
+    echo "" >> "$GITHUB_STEP_SUMMARY"
     echo "Start from nothing: ${before}ms and ${before2}ms before the start-up profile, ${after}ms and ${after2}ms after." >> "$GITHUB_STEP_SUMMARY"
   else
     echo "TunaHome had a problem on the Android TV emulator: see this job's log and the tv-check files." >> "$GITHUB_STEP_SUMMARY"
   fi
 fi
-# Can an app on the TV reach the TV's own debugging shell over the network (port 5555)?
-# Reported only; it's last because it restarts the emulator's adb.
-listening() { adb shell cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | tr -d '\r' | awk '{print $2, $4}' | grep -ciE ':15B3 0A$'; }
-echo "== Port 5555 before: $(listening) listening; service.adb.tcp.port=$(adb shell getprop service.adb.tcp.port | tr -d '\r')"
-timeout 20 adb tcpip 5555 || echo "tcpip failed"
-sleep 6
-timeout 20 adb devices
-timeout 30 adb wait-for-device || echo "no device after tcpip"
-echo "== Port 5555 after: $(timeout 20 adb shell cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | tr -d '\r' | awk '{print $2, $4}' | grep -ciE ':15B3 0A$') listening"
 exit "$problems"

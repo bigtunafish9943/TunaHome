@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wired Xbox 360 controllers and adapters in their Xbox mode (8BitDo's 2.4G adapter among them) -->
+<resources>
+    <usb-device class="255" subclass="93" protocol="1" />
+</resources>

@@ -7,6 +7,8 @@
 
     <!-- Checking for and downloading updates from GitHub -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Reading a controller in Xbox mode over USB (not needed to install) -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <!-- Reading Android TV's Watch Next list (an ordinary permission, granted at install) -->
     <uses-permission android:name="com.android.providers.tv.permission.READ_EPG_DATA" />
     <!-- Watch Next from other apps: the TV only shares other apps' shows with this (asked once) -->
@@ -227,6 +229,38 @@
             android:exported="false"
             android:noHistory="true"
             android:taskAffinity="com.tunastream.home.corner"
+            android:theme="@style/TunaHome.Clear" />
+        <!-- A controller in Xbox mode plugged in: TunaHome passes it on to Android -->
+        <activity
+            android:name=".XboxPadAttachActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity="com.tunastream.home.xboxpad"
+            android:theme="@style/TunaHome.Clear">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/xbox_pad_devices" />
+        </activity>
+        <!-- Moving and resizing a Two at once window with the remote -->
+        <activity
+            android:name=".TwoUpMoveActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="com.tunastream.home.twoupmove"
+            android:theme="@style/TunaHome.Clear" />
+        <!-- Letting TunaHome use the TV's debugging connection -->
+        <activity
+            android:name=".TvControlActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity="com.tunastream.home.tvcontrol"
             android:theme="@style/TunaHome.Clear" />
         <!-- The Two at once menu: see-through, over the windows, its own task -->
         <activity
