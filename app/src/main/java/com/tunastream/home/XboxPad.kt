@@ -47,6 +47,7 @@ object XboxPad {
         private set
     private var claimTries = 0
     @Volatile private var toldAboutControl = false
+    @Volatile private var padFailures = 0
 
     /** An Xbox 360 wired controller interface: vendor class, subclass 93, protocol 1. */
     fun isXboxMode(device: UsbDevice): Boolean {
@@ -109,6 +110,7 @@ object XboxPad {
             context.registerReceiver(r, filter)
         }
         receiver = r
+        ensureWatchdog(context)
         main.postDelayed({ check(context) }, 3000)
     }
 
@@ -121,6 +123,8 @@ object XboxPad {
             }
         }
         receiver = null
+        main.removeCallbacks(watchdog)
+        watchdogContext = null
         stop()
     }
 
@@ -136,7 +140,8 @@ object XboxPad {
         val app = context.applicationContext
         main.removeCallbacks(stillLent)
         stillLentContext = app
-        main.postDelayed(stillLent, 8000)
+        // After TunaReceive's own tries to take it (up to 8 seconds), so the two never trade it back and forth
+        main.postDelayed(stillLent, 12_000)
     }
 
     private var stillLentContext: Context? = null
@@ -196,8 +201,40 @@ object XboxPad {
         main.postDelayed({ check(app) }, delayMs)
     }
 
+    /**
+     * Every 15 seconds: a controller in Xbox mode that should be working but isn't (the TV's
+     * debugging connection dropped as the TV slept, the adapter came back after a game while
+     * nothing was listening, a start that gave up) is started again, and a pad whose
+     * connection to the TV ended is replaced. Nothing is ever taken from a game that has it.
+     */
+    private var watchdogContext: Context? = null
+    private val watchdog: Runnable = Runnable {
+        val c = watchdogContext ?: return@Runnable
+        val r = running
+        when {
+            r != null && (r.stopped || r.pad?.open != true || r.thread?.isAlive != true) -> {
+                Log.i(TAG, "Xbox pad: the controller's link to the TV ended; starting it again")
+                stop()
+                main.postDelayed({ check(c) }, 1000)
+            }
+            r == null && !lent && wanted(c) != null -> {
+                claimTries = 0
+                check(c)
+            }
+        }
+        main.postDelayed(watchdog, WATCHDOG_MS)
+    }
+    private const val WATCHDOG_MS = 15_000L
+
+    private fun ensureWatchdog(context: Context) {
+        if (watchdogContext != null) return
+        watchdogContext = context.applicationContext
+        main.postDelayed(watchdog, WATCHDOG_MS)
+    }
+
     /** Starts reading the adapter if one in Xbox mode is plugged in, TunaHome may use it, and nothing else has it. */
     fun check(context: Context) {
+        ensureWatchdog(context)
         if (lent || running != null) return
         val device = wanted(context) ?: return
         val usb = context.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -291,20 +328,26 @@ object XboxPad {
         val pad = openPad(context)
         if (pad == null) {
             lastProblem = "shell"
-            Log.w(TAG, "Xbox pad: the TV's debugging connection isn't allowed, so the controller can't be passed on")
+            padFailures++
+            Log.w(TAG, "Xbox pad: the TV's debugging connection can't be used ($padFailures in a row)")
             r.stop()
-            // Said once each time it's plugged in (or the TV starts)
-            if (!toldAboutControl) {
+            // Said once each time it's plugged in (or the TV starts), and only when it's not just
+            // the TV still starting up: the watchdog tries again in the meantime
+            if (padFailures >= 3 && !toldAboutControl && TvShell.state(context) != TvShell.State.READY) {
                 toldAboutControl = true
                 main.post { android.widget.Toast.makeText(context, R.string.xbox_pad_needs_control, android.widget.Toast.LENGTH_LONG).show() }
             }
             return
         }
+        padFailures = 0
         r.pad = pad
         lastProblem = null
+        // Everything in place before it counts as running (the watchdog looks at all of it)
+        val thread = Thread({ readLoop(context, r) }, "TunaHome Xbox pad")
+        r.thread = thread
         running = r
+        thread.start()
         Log.i(TAG, "Xbox pad: ${device.productName ?: device.deviceName} in Xbox mode now works as an Xbox 360 controller")
-        r.thread = Thread({ readLoop(context, r) }, "TunaHome Xbox pad").apply { start() }
     }
 
     private fun readLoop(context: Context, r: Running) {
