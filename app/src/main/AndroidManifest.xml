@@ -285,6 +285,12 @@
             android:exported="false"
             android:taskAffinity="com.tunastream.home.twoupmove"
             android:theme="@style/TunaHome.Clear" />
+        <!-- The Controller page: what's plugged in, who runs it, and a self-test -->
+        <activity
+            android:name=".ControllerActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
+            android:exported="false"
+            android:screenOrientation="landscape" />
         <!-- Letting TunaHome use the TV's debugging connection -->
         <activity
             android:name=".TvControlActivity"

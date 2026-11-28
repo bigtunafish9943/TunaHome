@@ -54,6 +54,11 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    testOptions {
+        // android.jar's stand-ins return nothing instead of stopping (Rect in the parsed tasks)
+        unitTests.returnDefaultValues = true
+    }
+
     lint {
         abortOnError false
         checkReleaseBuilds false
@@ -65,6 +70,8 @@ kotlin {
 }
 
 dependencies {
+    // Checks on every build of the parts that must be exact (the controller, the TV's debugging connection)
+    testImplementation 'junit:junit:4.13.2'
     implementation project(':projectivyapi')
     implementation 'androidx.annotation:annotation:1.9.1'
     implementation 'androidx.recyclerview:recyclerview:1.4.0'

@@ -81,6 +81,11 @@ object TvControl {
     fun tasks(context: Context): List<Task>? {
         val answer = ask(context, "tasks") ?: return null
         if (!done(answer)) return null
+        return parseTasks(answer)
+    }
+
+    /** The helper's "task ..." lines (anything else is passed over). */
+    internal fun parseTasks(answer: List<String>): List<Task> {
         return answer.mapNotNull { line ->
             val p = line.split(' ')
             if (p.size < 9 || p[0] != "task") return@mapNotNull null

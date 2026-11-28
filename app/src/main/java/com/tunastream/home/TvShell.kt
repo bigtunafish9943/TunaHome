@@ -99,7 +99,7 @@ object TvShell {
     }
 
     /** PKCS#1 v1.5 type 1 padding and SHA-1's DigestInfo, around the TV's 20-byte token. */
-    private fun sign(pair: KeyPair, token: ByteArray): ByteArray {
+    internal fun sign(pair: KeyPair, token: ByteArray): ByteArray {
         val digestInfo = byteArrayOf(
             0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14,
         )
@@ -119,7 +119,12 @@ object TvShell {
 
     /** The public key the way adb writes it: Android's RSA layout, in base64, then a name. */
     private fun publicKeyText(pair: KeyPair): ByteArray {
-        val key = pair.public as RSAPublicKey
+        val text = Base64.encodeToString(publicKeyBytes(pair.public as RSAPublicKey), Base64.NO_WRAP) + " TunaHome@tv"
+        return text.toByteArray() + 0.toByte()
+    }
+
+    /** Android's RSA public key layout (what adb's keys hold, before base64). */
+    internal fun publicKeyBytes(key: RSAPublicKey): ByteArray {
         val n = key.modulus
         val words = 64
         val r32 = BigInteger.ONE.shiftLeft(32)
@@ -131,8 +136,7 @@ object TvShell {
         buffer.put(littleEndian(n, words * 4))
         buffer.put(littleEndian(rr, words * 4))
         buffer.putInt(key.publicExponent.toInt())
-        val text = Base64.encodeToString(buffer.array(), Base64.NO_WRAP) + " TunaHome@tv"
-        return text.toByteArray() + 0.toByte()
+        return buffer.array()
     }
 
     private fun littleEndian(value: BigInteger, size: Int): ByteArray {

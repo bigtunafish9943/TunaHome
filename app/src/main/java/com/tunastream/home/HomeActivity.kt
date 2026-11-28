@@ -125,6 +125,7 @@ class HomeActivity : BaseActivity() {
             HotkeyActions.SETTINGS_PAGE -> openTunaHomeSettings(arg)
             // Control the TV (the automatic checks on each build open it this way)
             "tv_control" -> TvControlActivity.open(this)
+            "controller" -> ControllerActivity.open(this)
         }
     }
 

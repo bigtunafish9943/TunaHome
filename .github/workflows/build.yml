@@ -81,6 +81,7 @@ jobs:
             export KEY_PASSWORD=android
           fi
           chmod +x ./gradlew
+          ./gradlew :app:testReleaseUnitTest --stacktrace
           ./gradlew :app:assembleRelease --stacktrace \
             -PtunaVersionName=0.1.${{ github.run_number }} \
             -PtunaVersionCode=${{ github.run_number }}

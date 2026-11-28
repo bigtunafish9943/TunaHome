@@ -273,18 +273,36 @@ adb shell settings put global force_resizable_activities 0
 # The controller TunaHome hands Android for an adapter in Xbox mode: registered through the TV's
 # own hid tool with TunaHome's descriptor, it must be an Xbox 360 gamepad to Android
 desc='"0x05","0x01","0x09","0x05","0xa1","0x01","0x05","0x09","0x19","0x01","0x29","0x10","0x15","0x00","0x25","0x01","0x75","0x01","0x95","0x10","0x81","0x02","0x05","0x01","0x09","0x39","0x15","0x00","0x25","0x07","0x35","0x00","0x46","0x3b","0x01","0x65","0x14","0x75","0x04","0x95","0x01","0x81","0x42","0x65","0x00","0x45","0x00","0x75","0x04","0x95","0x01","0x81","0x03","0x09","0x30","0x09","0x31","0x09","0x33","0x09","0x34","0x16","0x00","0x80","0x26","0xff","0x7f","0x75","0x10","0x95","0x04","0x81","0x02","0x09","0x32","0x09","0x35","0x15","0x00","0x26","0xff","0x00","0x75","0x08","0x95","0x02","0x81","0x02","0xc0"'
+rep() { echo "{\"id\":\"1\",\"command\":\"report\",\"report\":[$1]}"; }
+wait_ms() { echo "{\"id\":\"1\",\"command\":\"delay\",\"duration\":\"$1\"}"; }
 {
   echo "{\"id\":\"1\",\"command\":\"register\",\"name\":\"Xbox 360 Controller (TunaHome)\",\"vid\":\"0x045e\",\"pid\":\"0x028e\",\"bus\":\"usb\",\"descriptor\":[$desc]}"
-  echo '{"id":"1","command":"delay","duration":"8000"}'
-} | timeout 15 adb shell hid - > "$OUT/hid.txt" 2>&1 &
-sleep 5
+  wait_ms 6000
+  # A pressed and let go, the left stick full right, the left trigger all the way (as XboxReport makes them)
+  rep '"0x01","0x00","0x08","0x00","0x00","0xff","0xff","0x00","0x00","0xff","0xff","0x00","0x00"'
+  wait_ms 300
+  rep '"0x00","0x00","0x08","0x00","0x00","0xff","0xff","0x00","0x00","0xff","0xff","0x00","0x00"'
+  wait_ms 300
+  rep '"0x00","0x00","0x08","0xff","0x7f","0xff","0xff","0x00","0x00","0xff","0xff","0xff","0x00"'
+  wait_ms 300
+  rep '"0x00","0x00","0x02","0x00","0x00","0xff","0xff","0x00","0x00","0xff","0xff","0x00","0x00"'
+  wait_ms 4000
+} | timeout 25 adb shell hid - > "$OUT/hid.txt" 2>&1 &
+sleep 4
 adb shell dumpsys input | tr -d '\r' | grep -A40 "Xbox 360 Controller (TunaHome)" | head -60 > "$OUT/pad.txt"
+node=$(grep -oE "/dev/input/event[0-9]+" "$OUT/pad.txt" | head -1)
+echo "Pad device: ${node:-none}"
+[ -n "$node" ] && adb shell "timeout 8 getevent -l $node" 2>/dev/null | tr -d '\r' > "$OUT/pad-events.txt"
 wait
 pad_check=""
 grep -q "Vendor_045e_Product_028e.kl" "$OUT/pad.txt" && pad_check="$pad_check xbox-layout"
 grep -qiE "Sources: .*GAMEPAD|Sources: 0x0100[0-9a-f]*" "$OUT/pad.txt" && pad_check="$pad_check gamepad"
 grep -q "LTRIGGER" "$OUT/pad.txt" && grep -q "RTRIGGER" "$OUT/pad.txt" && pad_check="$pad_check triggers"
-echo "== Pad as Android sees it:"; head -40 "$OUT/pad.txt"; cat "$OUT/hid.txt" | head -5
+grep -qE "(BTN_SOUTH|BTN_A|BTN_GAMEPAD) +DOWN" "$OUT/pad-events.txt" && grep -qE "(BTN_SOUTH|BTN_A|BTN_GAMEPAD) +UP" "$OUT/pad-events.txt" && pad_check="$pad_check A-press"
+grep -qE "ABS_X +00007fff" "$OUT/pad-events.txt" && pad_check="$pad_check stick"
+grep -qE "ABS_Z +000000ff" "$OUT/pad-events.txt" && pad_check="$pad_check left-trigger"
+grep -qE "ABS_HAT0X +00000001" "$OUT/pad-events.txt" && pad_check="$pad_check d-pad"
+echo "== What the pad sent Android:"; head -30 "$OUT/pad-events.txt"
 echo "Xbox pad:${pad_check:- NOT recognised}"
 adb shell settings put global enable_freeform_support 0
 adb shell settings put global force_resizable_activities 0
@@ -333,6 +351,17 @@ fi
 if [ "$switched" = 0 ]; then
   problems=1
 fi
+# The controller and the window helper must work exactly, or there's no release
+for want in xbox-layout gamepad triggers A-press stick left-trigger d-pad; do
+  case " $pad_check " in
+    *" $want "*) ;;
+    *) echo "Xbox pad: $want did NOT work"; problems=1 ;;
+  esac
+done
+case "$helper_check" in
+  "an open one-copy app went into a window"*) ;;
+  *) echo "Window helper: $helper_check"; problems=1 ;;
+esac
 if [ -z "$(adb shell pidof $PKG | tr -d '\r')" ]; then
   echo "TunaHome isn't running at the end of the check"
   problems=1
@@ -372,6 +401,13 @@ ui_texts() {
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
   adb shell cat /sdcard/ui.xml | tr -d '\r' | grep -oE 'text="[^"]+"' | head -20 | paste -sd'|'
 }
+# The Controller page and its self-test (on the emulator: no adapter, no debugging connection)
+home controller; sleep 4
+echo "Controller page: $(ui_texts 2>/dev/null || true)"
+echo "Self-test: $(tap_text 'Self-test')"; sleep 12
+adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+echo "Self-test said: $(adb shell cat /sdcard/ui.xml | tr -d '\r' | grep -oE 'text="[^"]*[✓✗][^"]*"' | head -3)"
+key KEYCODE_BACK; key KEYCODE_BACK
 try_connect() {
   home tv_control; sleep 4
   echo "Screen: $(ui_texts)"

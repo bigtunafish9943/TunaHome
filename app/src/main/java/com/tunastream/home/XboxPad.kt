@@ -260,6 +260,63 @@ object XboxPad {
         worker.execute { r.stop() }
     }
 
+    // ------------------------------------------------------------------ for the Controller page
+
+    enum class State { NONE, ANDROID_RUNS_IT, WORKING, IN_A_GAME, NO_USB_ACCESS, NEEDS_CONTROL, STARTING }
+
+    /** When the controller last sent anything (uptime ms; 0 = not yet). */
+    @Volatile var lastInputAt = 0L
+        private set
+
+    /** What's plugged in and who runs it, for the Controller page. */
+    fun state(context: Context): State {
+        val usb = context.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return State.NONE
+        val devices = try {
+            usb.deviceList.values.toList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val xbox = devices.firstOrNull { isXboxMode(it) }
+        if (xbox == null) {
+            return if (devices.any { it.vendorId == 0x2dc8 }) State.ANDROID_RUNS_IT else State.NONE
+        }
+        if (androidHasIt(xbox)) return State.ANDROID_RUNS_IT
+        return when {
+            running != null -> State.WORKING
+            lent -> State.IN_A_GAME
+            !usb.hasPermission(xbox) -> State.NO_USB_ACCESS
+            lastProblem == "shell" -> State.NEEDS_CONTROL
+            else -> State.STARTING
+        }
+    }
+
+    fun deviceName(context: Context): String? = wanted(context)?.let { it.productName ?: it.deviceName }
+
+    /** A short buzz, straight to the controller over USB (while TunaHome has it). False if it can't. */
+    fun rumbleTest(): Boolean {
+        val r = running ?: return false
+        val out = r.output ?: return false
+        worker.execute {
+            r.connection.bulkTransfer(out, byteArrayOf(0x00, 0x08, 0x00, 0xff.toByte(), 0xff.toByte(), 0x00, 0x00, 0x00), 8, 300)
+            Thread.sleep(600)
+            r.connection.bulkTransfer(out, byteArrayOf(0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00), 8, 300)
+        }
+        return true
+    }
+
+    /** Everything started again (asked for by hand on the Controller page). */
+    fun restart(context: Context) {
+        lent = false
+        claimTries = 0
+        askedFor = null
+        toldAboutControl = false
+        padFailures = 0
+        main.removeCallbacks(stillLent)
+        stop()
+        val app = context.applicationContext
+        main.postDelayed({ check(app) }, 1000)
+    }
+
     // ------------------------------------------------------------------ reading the controller
 
     private class Running(val device: UsbDevice, val connection: UsbDeviceConnection, val iface: UsbInterface,
@@ -375,11 +432,12 @@ object XboxPad {
             }
             // Input reports: type 0, 20 bytes
             if (n < 14 || buffer[0].toInt() != 0x00 || buffer[1].toInt() != 0x14) continue
-            val report = hidReport(buffer)
+            lastInputAt = SystemClock.uptimeMillis()
+            val report = XboxReport.hidReport(buffer)
             if (last != null && report.contentEquals(last)) continue
             last = report
             val pad = r.pad
-            if (pad == null || !pad.writeLine(reportJson(report))) {
+            if (pad == null || !pad.writeLine(XboxReport.reportJson(report))) {
                 // The TV's hid tool ended: start it again once
                 pad?.close()
                 r.pad = openPad(context)
@@ -395,91 +453,13 @@ object XboxPad {
 
     // ------------------------------------------------------------------ the controller Android sees
 
-    /**
-     * A gamepad with 16 buttons, a hat, four 16-bit stick axes and two 8-bit triggers. With an
-     * Xbox 360 controller's ids, Android's own layout for that controller names everything
-     * (A, B, X, Y, the shoulders, Back, Start, the Xbox button, sticks, triggers, d-pad).
-     */
-    private val DESCRIPTOR = intArrayOf(
-        0x05, 0x01, 0x09, 0x05, 0xA1, 0x01,
-        // 16 buttons
-        0x05, 0x09, 0x19, 0x01, 0x29, 0x10, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x10, 0x81, 0x02,
-        // The d-pad as a hat (8 directions, 8 = none), then 4 bits of padding
-        0x05, 0x01, 0x09, 0x39, 0x15, 0x00, 0x25, 0x07, 0x35, 0x00, 0x46, 0x3B, 0x01, 0x65, 0x14,
-        0x75, 0x04, 0x95, 0x01, 0x81, 0x42,
-        0x65, 0x00, 0x45, 0x00, 0x75, 0x04, 0x95, 0x01, 0x81, 0x03,
-        // Sticks: X, Y, Rx, Ry
-        0x09, 0x30, 0x09, 0x31, 0x09, 0x33, 0x09, 0x34, 0x16, 0x00, 0x80, 0x26, 0xFF, 0x7F,
-        0x75, 0x10, 0x95, 0x04, 0x81, 0x02,
-        // Triggers: Z (left), Rz (right)
-        0x09, 0x32, 0x09, 0x35, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x02, 0x81, 0x02,
-        0xC0,
-    )
-
     private fun openPad(context: Context): TvShell.Stream? {
         val pad = TvShell.open(context, "hid -") ?: return null
-        val descriptor = DESCRIPTOR.joinToString(",") { "\"0x%02x\"".format(it) }
-        val registered = pad.writeLine(
-            "{\"id\":\"1\",\"command\":\"register\",\"name\":\"Xbox 360 Controller (TunaHome)\"," +
-                "\"vid\":\"0x045e\",\"pid\":\"0x028e\",\"bus\":\"usb\",\"descriptor\":[$descriptor]}")
-        if (!registered) {
+        if (!pad.writeLine(XboxReport.registerJson())) {
             pad.close()
             return null
         }
         return pad
     }
 
-    /** Xbox 360 input report -> the gamepad's 13-byte report. */
-    internal fun hidReport(x: ByteArray): ByteArray {
-        val b2 = x[2].toInt() and 0xff
-        val b3 = x[3].toInt() and 0xff
-        var buttons = 0
-        if (b3 and 0x10 != 0) buttons = buttons or (1 shl 0)   // A
-        if (b3 and 0x20 != 0) buttons = buttons or (1 shl 1)   // B
-        if (b3 and 0x40 != 0) buttons = buttons or (1 shl 3)   // X
-        if (b3 and 0x80 != 0) buttons = buttons or (1 shl 4)   // Y
-        if (b3 and 0x01 != 0) buttons = buttons or (1 shl 6)   // LB
-        if (b3 and 0x02 != 0) buttons = buttons or (1 shl 7)   // RB
-        if (b2 and 0x20 != 0) buttons = buttons or (1 shl 10)  // Back
-        if (b2 and 0x10 != 0) buttons = buttons or (1 shl 11)  // Start
-        if (b3 and 0x04 != 0) buttons = buttons or (1 shl 12)  // Xbox button
-        if (b2 and 0x40 != 0) buttons = buttons or (1 shl 13)  // left stick press
-        if (b2 and 0x80 != 0) buttons = buttons or (1 shl 14)  // right stick press
-        val up = b2 and 0x01 != 0
-        val down = b2 and 0x02 != 0
-        val left = b2 and 0x04 != 0
-        val right = b2 and 0x08 != 0
-        val hat = when {
-            up && right -> 1
-            down && right -> 3
-            down && left -> 5
-            up && left -> 7
-            up -> 0
-            right -> 2
-            down -> 4
-            left -> 6
-            else -> 8
-        }
-        fun short(i: Int) = (x[i].toInt() and 0xff) or (x[i + 1].toInt() shl 8)
-        // Xbox sticks count up as positive; HID (and Android) count down as positive
-        val lx = short(6)
-        val ly = -short(8) - 1
-        val rx = short(10)
-        val ry = -short(12) - 1
-        val out = ByteArray(13)
-        out[0] = buttons.toByte()
-        out[1] = (buttons shr 8).toByte()
-        out[2] = hat.toByte()
-        out[3] = lx.toByte(); out[4] = (lx shr 8).toByte()
-        out[5] = ly.toByte(); out[6] = (ly shr 8).toByte()
-        out[7] = rx.toByte(); out[8] = (rx shr 8).toByte()
-        out[9] = ry.toByte(); out[10] = (ry shr 8).toByte()
-        out[11] = x[4]
-        out[12] = x[5]
-        return out
-    }
-
-    internal fun reportJson(report: ByteArray): String =
-        "{\"id\":\"1\",\"command\":\"report\",\"report\":[" +
-            report.joinToString(",") { "\"0x%02x\"".format(it.toInt() and 0xff) } + "]}"
 }
