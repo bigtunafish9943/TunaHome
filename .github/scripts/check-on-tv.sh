@@ -233,7 +233,7 @@ echo "Two at once: $two_up"
 # TunaHome's helper inside the TV's debugging shell: an app already open full screen (one that
 # allows only one copy of itself) into a window, placed, and back to full screen
 apk=$(adb shell pm path "$PKG" | tr -d '\r' | sed 's/^package://' | head -1)
-helper() { printf '%s\nquit\n' "$@" | adb shell "CLASSPATH=$apk app_process /system/bin com.tunastream.home.ShellTool serve" 2>&1 | tr -d '\r'; }
+helper() { printf '%s\n' "$@" quit | adb shell "CLASSPATH=$apk app_process /system/bin com.tunastream.home.ShellTool serve" 2>&1 | tr -d '\r'; }
 helper_check="not tried"
 if [ -n "${app2:-}" ]; then
   adb shell monkey -p "$app2" -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null 2>&1; sleep 4
@@ -273,57 +273,9 @@ grep -qiE "Sources: .*GAMEPAD|Sources: 0x0100[0-9a-f]*" "$OUT/pad.txt" && pad_ch
 grep -q "LTRIGGER" "$OUT/pad.txt" && grep -q "RTRIGGER" "$OUT/pad.txt" && pad_check="$pad_check triggers"
 echo "== Pad as Android sees it:"; head -40 "$OUT/pad.txt"; cat "$OUT/hid.txt" | head -5
 echo "Xbox pad:${pad_check:- NOT recognised}"
-
-# TunaHome's own connection to the TV's debugging shell, as a viewer sets it up: Control the TV,
-# Connect, then the TV's "Always allow". On the emulator the shell's port is reached through adb.
-tap_text() {
-  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
-  local b
-  b=$(adb shell cat /sdcard/ui.xml | tr -d '\r' | tr '>' '\n' | grep -iE "text=\"($1)\"" | head -1 \
-    | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE '[0-9]+' | paste -sd' ')
-  if [ -n "$b" ]; then
-    set -- $b
-    adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
-    echo "tapped"
-  else
-    echo "not found"
-  fi
-}
-control_check="not tried"
-adb reverse tcp:5555 tcp:5555 && echo "reverse ok"
-home tv_control; sleep 4
-echo "Connect: $(tap_text 'Connect')"; sleep 4
-shot 27-tv-asks 1
-echo "Always allow: $(tap_text 'Always allow.*')"; sleep 1
-echo "OK: $(tap_text 'OK|Allow')"; sleep 6
-if [ "$(adb shell settings get global enable_freeform_support | tr -d '\r')" = "1" ]; then
-  control_check="connected (it turned the window settings on itself)"
-  if [ -n "${app2:-}" ]; then
-    adb shell monkey -p "$app2" -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null 2>&1; sleep 4
-    echo "== Two at once through the connection, $app2 already open full screen:"
-    home two_at_once "$app1,$app2,1"; sleep 10; tasks
-    shot 28-two-at-once-controlled 1
-    if [ "$(tasks | grep -E "$app1|$app2" | grep -c 'mode=freeform')" -ge 2 ]; then
-      control_check="$control_check; both apps in windows"
-    else
-      control_check="$control_check; NOT both in windows"
-    fi
-    home two_at_once end; sleep 8; tasks
-    if tasks | grep -E "$app1|$app2" | grep -q 'mode=freeform'; then
-      control_check="$control_check; turning off did NOT put both back full screen"
-    else
-      control_check="$control_check; turning off put both back full screen"
-    fi
-    clear_tasks "$pat"
-  fi
-else
-  control_check="NOT connected"
-  adb logcat -d | grep -E "TunaHome.*TV (shell|control)" | tail -5
-fi
-echo "Control the TV: $control_check"
-adb reverse --remove-all || true
 adb shell settings put global enable_freeform_support 0
 adb shell settings put global force_resizable_activities 0
+
 adb shell am start -n "$PKG/.HomeActivity" > /dev/null
 sleep 2
 
@@ -379,11 +331,81 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     echo "" >> "$GITHUB_STEP_SUMMARY"
     echo "Two at once on the emulator: $two_up." >> "$GITHUB_STEP_SUMMARY"
     echo "" >> "$GITHUB_STEP_SUMMARY"
-    echo "Window helper: $helper_check. Xbox pad:${pad_check:- not recognised}. Control the TV: $control_check." >> "$GITHUB_STEP_SUMMARY"
+    echo "Window helper: $helper_check. Xbox pad:${pad_check:- not recognised}." >> "$GITHUB_STEP_SUMMARY"
     echo "" >> "$GITHUB_STEP_SUMMARY"
     echo "Start from nothing: ${before}ms and ${before2}ms before the start-up profile, ${after}ms and ${after2}ms after." >> "$GITHUB_STEP_SUMMARY"
   else
     echo "TunaHome had a problem on the Android TV emulator: see this job's log and the tv-check files." >> "$GITHUB_STEP_SUMMARY"
   fi
 fi
+# Last, as it may restart the emulator's adb: reported, not failed
+# TunaHome's own connection to the TV's debugging shell, as a viewer sets it up: Control the TV,
+# Connect, then the TV's "Always allow". On the emulator the shell's port is reached through adb.
+tap_text() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  local b
+  b=$(adb shell cat /sdcard/ui.xml | tr -d '\r' | tr '>' '\n' | grep -iE "text=\"($1)\"" | head -1 \
+    | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE '[0-9]+' | paste -sd' ')
+  if [ -n "$b" ]; then
+    set -- $b
+    adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 ))
+    echo "tapped"
+  else
+    echo "not found"
+  fi
+}
+control_check="not tried"
+ui_texts() {
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+  adb shell cat /sdcard/ui.xml | tr -d '\r' | grep -oE 'text="[^"]+"' | head -20 | paste -sd'|'
+}
+try_connect() {
+  home tv_control; sleep 4
+  echo "Screen: $(ui_texts)"
+  echo "Connect: $(tap_text 'Connect')"; sleep 4
+  echo "Screen: $(ui_texts)"
+  echo "Always allow: $(tap_text 'Always allow.*')"; sleep 1
+  echo "OK: $(tap_text 'OK|Allow')"; sleep 6
+  adb logcat -d | grep -E "TunaHome.*TV (shell|control)" | tail -6
+  [ "$(adb shell settings get global enable_freeform_support | tr -d '\r')" = "1" ]
+}
+adb shell settings put global enable_freeform_support 0
+connected=0
+echo "== Control the TV, through adb reverse:"
+if adb reverse tcp:5555 tcp:5555 > /dev/null && try_connect; then connected=1; fi
+if [ "$connected" = 0 ]; then
+  adb reverse --remove-all || true
+  echo "== Control the TV, with adbd listening on the network (adb tcpip):"
+  timeout 20 adb tcpip 5555; sleep 8; timeout 30 adb wait-for-device
+  echo "nc: $(adb shell 'nc -z 127.0.0.1 5555 && echo open || echo closed' | tr -d '\r')"
+  if try_connect; then connected=1; fi
+fi
+if [ "$connected" = 1 ]; then
+  control_check="connected (it turned the window settings on itself)"
+  if [ -n "${app2:-}" ]; then
+    adb shell monkey -p "$app2" -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null 2>&1; sleep 4
+    echo "== Two at once through the connection, $app2 already open full screen:"
+    home two_at_once "$app1,$app2,1"; sleep 10; tasks
+    shot 28-two-at-once-controlled 1
+    if [ "$(tasks | grep -E "$app1|$app2" | grep -c 'mode=freeform')" -ge 2 ]; then
+      control_check="$control_check; both apps in windows"
+    else
+      control_check="$control_check; NOT both in windows"
+    fi
+    home two_at_once end; sleep 8; tasks
+    if tasks | grep -E "$app1|$app2" | grep -q 'mode=freeform'; then
+      control_check="$control_check; turning off did NOT put both back full screen"
+    else
+      control_check="$control_check; turning off put both back full screen"
+    fi
+    clear_tasks "$pat"
+  fi
+else
+  control_check="NOT connected"
+fi
+echo "Control the TV: $control_check"
+adb reverse --remove-all || true
+adb shell settings put global enable_freeform_support 0
+adb shell settings put global force_resizable_activities 0
+[ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "Control the TV on the emulator: $control_check." >> "$GITHUB_STEP_SUMMARY"
 exit "$problems"

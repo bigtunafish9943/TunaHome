@@ -192,6 +192,7 @@ object TvShell {
             socket.connect(InetSocketAddress("127.0.0.1", PORT), 1500)
         } catch (e: Exception) {
             socket.close()
+            Log.i(TAG, "TV shell: nothing at port $PORT: $e")
             throw Refused(State.NO_DEBUGGING)
         }
         val connection = Connection(socket, DataInputStream(socket.getInputStream().buffered()), socket.getOutputStream().buffered())
@@ -205,8 +206,10 @@ object TvShell {
                 val m = try {
                     receive(connection.input)
                 } catch (e: SocketTimeoutException) {
+                    Log.i(TAG, "TV shell: no answer (signed=$signed, offered=$offered)")
                     throw Refused(State.NOT_ALLOWED)
                 } catch (e: java.io.EOFException) {
+                    Log.i(TAG, "TV shell: the TV closed the connection (signed=$signed, offered=$offered)")
                     throw Refused(State.NOT_ALLOWED)
                 }
                 when (m.command) {
@@ -380,7 +383,7 @@ object TvShell {
         State.READY
     } catch (e: Refused) {
         e.state
-    }
+    }.also { Log.i(TAG, "TV shell: $it") }
 
     /** Connects, and if needed has the TV ask whether to allow TunaHome, waiting up to a minute (off the main thread). */
     fun ask(context: Context): State = try {
@@ -388,7 +391,7 @@ object TvShell {
         State.READY
     } catch (e: Refused) {
         e.state
-    }
+    }.also { Log.i(TAG, "TV shell, after asking: $it") }
 
     /**
      * Runs shell commands, one after another on one connection, and returns their outputs; null
