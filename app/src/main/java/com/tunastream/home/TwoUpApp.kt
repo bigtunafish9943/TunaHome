@@ -135,7 +135,8 @@ class TwoUpAppActivity : BaseActivity() {
             heading(R.string.two_up_app_sound_layout)
             val sounds = arrayOf(getString(R.string.two_up_sound_both), getString(R.string.two_up_sound_only, a),
                 getString(R.string.two_up_sound_only, b))
-            val layouts = arrayOf(getString(R.string.two_up_big_small), getString(R.string.two_up_halves), getString(R.string.two_up_own))
+            val layouts = arrayOf(getString(R.string.two_up_big_small), getString(R.string.two_up_halves), getString(R.string.two_up_own),
+                getString(R.string.two_up_corner))
             if (controlled) {
                 row(getString(R.string.two_up_sound_title), sounds[TwoUp.sound(this).coerceIn(0, 2)]) {
                     chooseOne(getString(R.string.two_up_sound_title), sounds.toList(), TwoUp.sound(this)) {
@@ -144,11 +145,27 @@ class TwoUpAppActivity : BaseActivity() {
                     }
                 }
             }
-            row(getString(R.string.two_up_pick_layout), layouts[TwoUp.layout(this).coerceIn(0, 2)]) {
+            row(getString(R.string.two_up_pick_layout), layouts[TwoUp.layout(this).coerceIn(0, 3)]) {
                 chooseOne(getString(R.string.two_up_pick_layout), layouts.toList(), TwoUp.layout(this)) {
                     TwoUp.setLayout(this, it)
                     build()
                     later()
+                }
+            }
+            if (TwoUp.layout(this) == TwoUp.CORNER) {
+                val places = resources.getStringArray(R.array.site_corner_places)
+                val sizes = resources.getStringArray(R.array.site_corner_sizes)
+                row(getString(R.string.two_up_corner_which), places[TwoUp.cornerPlace(this).coerceIn(0, 3)]) {
+                    chooseOne(getString(R.string.two_up_corner_which), places.toList(), TwoUp.cornerPlace(this)) {
+                        TwoUp.setCorner(this, place = it)
+                        build()
+                    }
+                }
+                row(getString(R.string.two_up_corner_size), sizes[TwoUp.cornerSize(this).coerceIn(0, 2)]) {
+                    chooseOne(getString(R.string.two_up_corner_size), sizes.toList(), TwoUp.cornerSize(this)) {
+                        TwoUp.setCorner(this, size = it)
+                        build()
+                    }
                 }
             }
             if (controlled) {
@@ -157,12 +174,14 @@ class TwoUpAppActivity : BaseActivity() {
                     build()
                 }
             }
-            if (on && controlled) {
+            if (on && controlled && TwoUp.layout(this) != TwoUp.CORNER) {
                 row(getString(R.string.two_up_move, a), getString(R.string.two_up_app_move_summary)) {
                     // This screen steps aside, so the window can be seen as it moves
                     TwoUpMoveActivity.open(this, 0)
                     finish()
                 }
+            }
+            if (on && controlled) {
                 row(getString(R.string.two_up_move, b), getString(R.string.two_up_app_move_summary)) {
                     TwoUpMoveActivity.open(this, 1)
                     finish()
@@ -275,6 +294,7 @@ class TwoUpPreview @JvmOverloads constructor(context: Context, attrs: AttributeS
     private var soundA = true
     private var soundB = true
     private var on = false
+    private var corner = false
 
     private fun colour(attr: Int): Int {
         val value = TypedValue()
@@ -308,6 +328,7 @@ class TwoUpPreview @JvmOverloads constructor(context: Context, attrs: AttributeS
         soundA = sound != TwoUp.SOUND_SECOND
         soundB = sound != TwoUp.SOUND_FIRST
         this.on = on
+        corner = TwoUp.layout(context) == TwoUp.CORNER
         invalidate()
     }
 
@@ -327,7 +348,10 @@ class TwoUpPreview @JvmOverloads constructor(context: Context, attrs: AttributeS
         canvas.drawRoundRect(tv, radius, radius, line)
 
         // The second window behind, then the first (it has the remote) in front
-        val windows = listOf(Triple(second, labelB, soundB) to R.attr.tsAccentSoft, Triple(first, labelA, soundA) to R.attr.tsAccent)
+        val back = Triple(second, labelB, soundB) to R.attr.tsAccentSoft
+        val front = Triple(first, labelA, soundA) to R.attr.tsAccent
+        // In a corner layout the corner one sits over the big one
+        val windows = if (corner) listOf(front, back) else listOf(back, front)
         for ((w, colourAttr) in windows) {
             val (rect, label, sound) = w
             if (rect == null) continue

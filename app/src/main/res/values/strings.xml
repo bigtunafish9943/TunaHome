@@ -1315,6 +1315,9 @@
     <string name="two_up_size_reset">Put the TV\'s size back to normal</string>
     <string name="two_up_size_reset_summary">If menus everywhere still look small after Two at once</string>
     <string name="two_up_size_reset_done">The TV is back to its normal size.</string>
+    <string name="two_up_corner">In a corner, over the other</string>
+    <string name="two_up_corner_which">Which corner</string>
+    <string name="two_up_corner_size">Corner size</string>
     <string name="two_up_undo_title">Turn Two at once off</string>
     <string name="two_up_undo">In Developer options, turn off <b>Enable freeform windows</b> and <b>Force activities to be resizable</b>, then restart the TV. Every app opens full screen again.\n\nIf you set them from a PC:\nadb shell settings put global enable_freeform_support 0\nadb shell settings put global force_resizable_activities 0\nthen restart.\n\nAn app still in a window from Two at once goes back full screen when it\'s closed (the TV\'s Settings, Apps, the app, Force stop) or the TV restarts.</string>
     <string name="site_corner_show">Show %1$s in the corner</string>

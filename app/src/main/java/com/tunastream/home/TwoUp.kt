@@ -51,6 +51,25 @@ object TwoUp {
     const val BIG_AND_SMALL = 0
     const val HALVES = 1
     const val OWN_PLACES = 2
+    /** The first fills the screen and the second sits in a corner over it. */
+    const val CORNER = 3
+
+    private const val CORNER_PLACE = "two_up_corner_place"
+    private const val CORNER_SIZE = "two_up_corner_size"
+    /** The corner window where it was put by hand (cleared when a corner or size is chosen). */
+    private const val CORNER_OWN = "two_up_corner_own"
+    /** Share of the screen's width for the corner window: small, medium, large. */
+    private val CORNER_WIDTHS = floatArrayOf(0.25f, 0.33f, 0.45f)
+
+    fun cornerPlace(context: Context): Int = Prefs.of(context).getInt(CORNER_PLACE, 0)
+    fun cornerSize(context: Context): Int = Prefs.of(context).getInt(CORNER_SIZE, 1)
+
+    fun setCorner(context: Context, place: Int = cornerPlace(context), size: Int = cornerSize(context)) {
+        Prefs.of(context).edit().putInt(CORNER_PLACE, place.coerceIn(0, 3)).putInt(CORNER_SIZE, size.coerceIn(0, 2))
+            .putInt(LAYOUT, CORNER).remove(CORNER_OWN).apply()
+        val app = context.applicationContext
+        worker.execute { if (active(app)) applyPlaces(app) }
+    }
 
     /** Sound from both, only the first, or only the second. */
     const val SOUND_BOTH = 0
@@ -148,6 +167,21 @@ object TwoUp {
     /** Where window [which] (0 the first, 1 the second) is meant to be now. */
     fun boundsOf(context: Context, which: Int): Rect {
         val layout = layout(context)
+        if (layout == CORNER) {
+            val s = screen(context)
+            if (which == 0) return s
+            Prefs.of(context).getString(CORNER_OWN, null)?.split(',')?.mapNotNull { it.toIntOrNull() }
+                ?.takeIf { it.size == 4 }?.let { return Rect(it[0], it[1], it[2], it[3]) }
+            val w = (s.width() * CORNER_WIDTHS[cornerSize(context).coerceIn(0, 2)]).toInt()
+            val h = w * 9 / 16
+            val m = s.width() / 40
+            return when (cornerPlace(context)) {
+                1 -> Rect(m, m, m + w, m + h)
+                2 -> Rect(s.width() - m - w, s.height() - m - h, s.width() - m, s.height() - m)
+                3 -> Rect(m, s.height() - m - h, m + w, s.height() - m)
+                else -> Rect(s.width() - m - w, m, s.width() - m, m + h)
+            }
+        }
         val (a, b) = bounds(context, if (layout == HALVES) HALVES else BIG_AND_SMALL)
         val planned = if (which == 0) a else b
         if (layout != OWN_PLACES) return planned
@@ -196,18 +230,20 @@ object TwoUp {
         if (!ready(context)) TvControl.allowWindows(context)
         // The size first, so each app lays itself out once
         applyFit(context)
+        val corner = layout(context) == CORNER
         val placed = ArrayList<Int>()
-        for ((which, pkg) in listOf(1 to second, 0 to first)) {
+        // In a corner: the big one first, so the corner one ends on top (with the remote)
+        val order = if (corner) listOf(0 to first, 1 to second) else listOf(1 to second, 0 to first)
+        for ((which, pkg) in order) {
             val task = openAndFind(context, pkg)
             if (task == null) {
                 failed(context, pkg)
                 continue
             }
-            if (task.mode != TvControl.WINDOW) TvControl.setMode(context, task.id, TvControl.WINDOW)
-            TvControl.place(context, task.id, boundsOf(context, which))
+            putInPlace(context, task, which)
             placed.add(task.id)
         }
-        // The first gets the remote
+        // The last one placed gets the remote (the first, or in a corner the corner one)
         placed.lastOrNull()?.let { TvControl.front(context, it) }
         Prefs.of(context).edit().putBoolean(ACTIVE, true).apply()
         applySound(context)
@@ -236,8 +272,11 @@ object TwoUp {
         }
         val physical = TvControl.physicalDensity(context) ?: return
         val screen = screen(context)
-        val widest = maxOf(boundsOf(context, 0).width(), boundsOf(context, 1).width())
-        val share = widest.toFloat() / screen.width()
+        // In a corner the corner app is the one that needs room (the big one keeps it, drawn
+        // smaller, but not less than half size); otherwise the bigger window gets a whole screen's
+        val corner = layout(context) == CORNER
+        val widest = if (corner) boundsOf(context, 1).width() else maxOf(boundsOf(context, 0).width(), boundsOf(context, 1).width())
+        val share = (widest.toFloat() / screen.width()).let { if (corner) maxOf(it, 0.5f) else it }
         if (share >= 0.95f) {
             resetSize(context)
             return
@@ -274,15 +313,26 @@ object TwoUp {
         worker.execute { if (active(app)) applyFit(app) }
     }
 
+    /** One app where its layout puts it: in its window, or (the big one in a corner layout) full screen. */
+    private fun putInPlace(context: Context, task: TvControl.Task, which: Int) {
+        if (layout(context) == CORNER && which == 0) {
+            if (task.mode != TvControl.FULL_SCREEN) TvControl.setMode(context, task.id, TvControl.FULL_SCREEN, toFront = false)
+            return
+        }
+        if (task.mode != TvControl.WINDOW) TvControl.setMode(context, task.id, TvControl.WINDOW)
+        TvControl.place(context, task.id, boundsOf(context, which))
+    }
+
     /** Puts both windows where the layout says (or where they were put). */
     private fun applyPlaces(context: Context) {
         applyFit(context)
         val tasks = TvControl.tasks(context) ?: return
         for ((which, pkg) in listOf(0 to first(context), 1 to second(context))) {
             val task = tasks.firstOrNull { it.pkg == pkg } ?: continue
-            if (task.mode != TvControl.WINDOW) TvControl.setMode(context, task.id, TvControl.WINDOW)
-            TvControl.place(context, task.id, boundsOf(context, which))
+            putInPlace(context, task, which)
         }
+        // In a corner: the corner one on top
+        if (layout(context) == CORNER) tasks.firstOrNull { it.pkg == second(context) }?.let { TvControl.front(context, it.id) }
     }
 
     private fun applySound(context: Context) {
@@ -374,6 +424,14 @@ object TwoUp {
     /** Window [which] moved or resized with the remote: there it stays (off the main thread). */
     fun place(context: Context, which: Int, r: Rect) {
         val p = Prefs.of(context)
+        if (layout(context) == CORNER) {
+            // The corner window, moved or resized by hand: still a corner layout, in its new place
+            if (which != 1) return
+            p.edit().putString(CORNER_OWN, "${r.left},${r.top},${r.right},${r.bottom}").apply()
+            val task = TvControl.taskOf(context, second(context) ?: return) ?: return
+            TvControl.place(context, task.id, r)
+            return
+        }
         if (layout(context) != OWN_PLACES) {
             // The other window keeps the place it has now
             val other = 1 - which
@@ -709,8 +767,9 @@ class TwoUpActivity : Activity() {
                     staying = true
                     pickOne(getString(R.string.two_up_sound_title), sounds, TwoUp.sound(this)) { TwoUp.setSound(this, it) }
                 }
-                val layouts = arrayOf(getString(R.string.two_up_big_small), getString(R.string.two_up_halves), getString(R.string.two_up_own))
-                labels.add(getString(R.string.two_up_layout, layouts[TwoUp.layout(this).coerceIn(0, 2)]))
+                val layouts = arrayOf(getString(R.string.two_up_big_small), getString(R.string.two_up_halves), getString(R.string.two_up_own),
+                    getString(R.string.two_up_corner))
+                labels.add(getString(R.string.two_up_layout, layouts[TwoUp.layout(this).coerceIn(0, 3)]))
                 actions.add {
                     staying = true
                     pickOne(getString(R.string.two_up_pick_layout), layouts, TwoUp.layout(this)) { TwoUp.setLayout(this, it) }
@@ -756,7 +815,8 @@ class TwoUpActivity : Activity() {
         pick(getString(R.string.two_up_pick_first), names) { a ->
             pick(getString(R.string.two_up_pick_second), names) { b ->
                 pick(getString(R.string.two_up_pick_layout),
-                    listOf(getString(R.string.two_up_big_small), getString(R.string.two_up_halves))) { layout ->
+                    listOf(getString(R.string.two_up_big_small), getString(R.string.two_up_halves), getString(R.string.two_up_own),
+                        getString(R.string.two_up_corner))) { layout ->
                     TwoUp.save(this, apps[a].first, apps[b].first, layout)
                     begin(apps[a].first, apps[b].first, layout)
                 }
