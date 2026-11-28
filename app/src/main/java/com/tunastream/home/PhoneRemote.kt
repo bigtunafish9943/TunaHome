@@ -365,6 +365,7 @@ object PhoneRemote {
                         "pointer_off" -> service.pointer.off(false)
                         "corner" -> CornerActivity.open(service)
                         "two_up" -> TwoUpActivity.open(service)
+                        "two_up_switch" -> TwoUp.switchRemote(service)
                         "two_up_first" -> TwoUp.focus(service, 0)
                         "two_up_second" -> TwoUp.focus(service, 1)
                         "corner_sound" -> Corner.send(service, Corner.SOUND)

@@ -41,6 +41,7 @@ object HotkeyActions {
     const val GUEST = "guest"
     const val CORNER = "pc_corner"
     const val TWO_UP = "two_at_once"
+    const val TWO_UP_SWITCH = "two_at_once_switch"
 
     /**
      * Opens one page of TunaHome settings (the argument names it). Not offered as a shortcut:
@@ -66,6 +67,7 @@ object HotkeyActions {
         POINTER to R.string.act_pointer,
         CORNER to R.string.corner_title,
         TWO_UP to R.string.two_up_title,
+        TWO_UP_SWITCH to R.string.two_up_switch_short,
         FIND_REMOTE to R.string.find_remote,
         GUEST to R.string.guest_mode,
         RECENTS to R.string.act_recents,
@@ -154,6 +156,7 @@ object HotkeyActions {
             FIND_REMOTE -> FindRemote.find(context)
             CORNER -> CornerActivity.open(context)
             TWO_UP -> TwoUpActivity.open(context)
+            TWO_UP_SWITCH -> TwoUp.switchRemote(context)
             OPEN_APPS -> context.startActivity(Intent(context, OpenAppsActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             OPEN_APP -> {

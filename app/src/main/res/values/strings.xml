@@ -1304,6 +1304,10 @@
     <string name="two_up_app_with_sound">with sound</string>
     <string name="two_up_app_muted">muted</string>
     <string name="two_up_all">All Two at once settings</string>
+    <string name="two_up_switch">Swap the remote (or hold Back)</string>
+    <string name="two_up_switch_short">Two at once: swap the remote</string>
+    <string name="two_up_remote_here">Remote: %1$s</string>
+    <string name="two_up_app_switch_summary">To the other window, and back next time. Holding Back does the same.</string>
     <string name="two_up_undo_title">Turn Two at once off</string>
     <string name="two_up_undo">In Developer options, turn off <b>Enable freeform windows</b> and <b>Force activities to be resizable</b>, then restart the TV. Every app opens full screen again.\n\nIf you set them from a PC:\nadb shell settings put global enable_freeform_support 0\nadb shell settings put global force_resizable_activities 0\nthen restart.\n\nAn app still in a window from Two at once goes back full screen when it\'s closed (the TV\'s Settings, Apps, the app, Force stop) or the TV restarts.</string>
     <string name="site_corner_show">Show %1$s in the corner</string>

@@ -170,6 +170,29 @@ class HomeButtonService : AccessibilityService() {
         }
     }
 
+    private var backHeld = false
+    private val backHold = Runnable {
+        backHeld = true
+        TwoUp.switchRemote(this)
+    }
+
+    /** Back while Two at once is on: held half a second, the remote goes to the other window. */
+    private fun twoUpBack(event: KeyEvent): Boolean {
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) {
+                backHeld = false
+                guardHandler.removeCallbacks(backHold)
+                guardHandler.postDelayed(backHold, 500)
+            }
+            KeyEvent.ACTION_UP -> {
+                guardHandler.removeCallbacks(backHold)
+                if (!backHeld) performGlobalAction(GLOBAL_ACTION_BACK)
+                backHeld = false
+            }
+        }
+        return true
+    }
+
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             SleepTimer.pressed()
@@ -192,6 +215,10 @@ class HomeButtonService : AccessibilityService() {
                 }
                 return true
             }
+        }
+        // Two at once: holding Back swaps the remote to the other window; a short press is Back
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && TwoUp.active(this)) {
+            return twoUpBack(event)
         }
         if (event.keyCode == KeyEvent.KEYCODE_HOME || event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (hotkeys.onKey(event)) {

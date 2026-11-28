@@ -164,6 +164,10 @@ class TwoUpAppActivity : BaseActivity() {
             }
             if (on) {
                 heading(R.string.two_up_app_remote)
+                row(getString(R.string.two_up_switch), getString(R.string.two_up_app_switch_summary)) {
+                    TwoUp.switchRemote(this)
+                    finish()
+                }
                 row(getString(R.string.two_up_remote_to, a), getString(R.string.two_up_app_remote_summary)) {
                     TwoUp.focus(this, 0)
                     finish()

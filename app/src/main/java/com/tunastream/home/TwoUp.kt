@@ -43,6 +43,7 @@ object TwoUp {
     private const val MUTED = "two_up_muted"
     private const val OWN = "two_up_own_"
     private const val CONTROL_OK = "two_up_control_ok"
+    private const val FOCUS = "two_up_focus"
 
     /** The first app big and the second small beside it, both the same size, or where they were put. */
     const val BIG_AND_SMALL = 0
@@ -476,6 +477,43 @@ object TwoUp {
     }
 
     /**
+     * The remote goes to the other window, and back again next time: whichever of the two is in
+     * front now steps back. The window that has it is outlined for a moment, with its name.
+     */
+    fun switchRemote(context: Context) {
+        val app = context.applicationContext
+        val a = first(app) ?: return
+        val b = second(app) ?: return
+        worker.execute {
+            val tasks = if (controlled(app) || checkControl(app)) TvControl.tasks(app) else null
+            if (tasks != null) {
+                // Newest first: the first of the two in the list is the one with the remote now
+                val ta = tasks.firstOrNull { it.pkg == a }
+                val tb = tasks.firstOrNull { it.pkg == b }
+                val now = tasks.firstOrNull { it.pkg == a || it.pkg == b }
+                val target = when {
+                    ta == null -> tb
+                    tb == null -> ta
+                    now?.pkg == a -> tb
+                    else -> ta
+                } ?: return@execute
+                TvControl.front(app, target.id)
+                val bounds = if (target.mode == TvControl.WINDOW) target.bounds else screen(app)
+                main.post { TwoUpHighlight.show(app, bounds, label(app, target.pkg)) }
+            } else {
+                // Without the TV's debugging connection: take turns, as best TunaHome can tell
+                val p = Prefs.of(app)
+                val next = if (p.getInt(FOCUS, 0) == 0) 1 else 0
+                p.edit().putInt(FOCUS, next).apply()
+                main.post {
+                    focus(app, next)
+                    TwoUpHighlight.show(app, boundsOf(app, next), label(app, if (next == 0) a else b))
+                }
+            }
+        }
+    }
+
+    /**
      * Two at once off: both apps back full screen, with their sound, the first in front. Without
      * the TV's debugging connection, the first opens full screen as a new copy and the other is
      * stopped once it's out of sight.
@@ -575,6 +613,8 @@ class TwoUpActivity : Activity() {
                     begin(first, second, TwoUp.layout(this))
                 }
             }
+            labels.add(getString(R.string.two_up_switch))
+            actions.add { TwoUp.switchRemote(this) }
             labels.add(getString(R.string.two_up_remote_to, a))
             actions.add { TwoUp.focus(this, 0) }
             labels.add(getString(R.string.two_up_remote_to, b))
@@ -698,6 +738,73 @@ class TwoUpActivity : Activity() {
                 intent.putExtra(EXTRA_END, true)
             }
             context.startActivity(intent)
+        }
+    }
+}
+
+/**
+ * A moment's outline around the window that has the remote, with its name, drawn over
+ * everything by the Home button service (it never takes the remote).
+ */
+object TwoUpHighlight {
+    private var shown: android.view.View? = null
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val hide = Runnable { remove() }
+
+    fun show(context: Context, bounds: Rect, name: String) {
+        val service = HomeButtonService.running ?: return
+        remove()
+        val density = service.resources.displayMetrics.density
+        val frame = android.widget.FrameLayout(service).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setStroke((5 * density).toInt(), 0xFFFFC447.toInt())
+                cornerRadius = 8 * density
+            }
+        }
+        val tag = android.widget.TextView(service).apply {
+            text = context.getString(R.string.two_up_remote_here, name)
+            setTextColor(0xFF14202C.toInt())
+            textSize = 16f
+            setPadding((12 * density).toInt(), (6 * density).toInt(), (12 * density).toInt(), (6 * density).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFFFFC447.toInt())
+                cornerRadius = 6 * density
+            }
+        }
+        frame.addView(tag, android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+            android.view.Gravity.TOP or android.view.Gravity.START).apply {
+            leftMargin = (10 * density).toInt()
+            topMargin = (10 * density).toInt()
+        })
+        val params = WindowManager.LayoutParams(
+            bounds.width(), bounds.height(),
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            x = bounds.left
+            y = bounds.top
+        }
+        try {
+            (service.getSystemService(Context.WINDOW_SERVICE) as WindowManager).addView(frame, params)
+            shown = frame
+            main.removeCallbacks(hide)
+            main.postDelayed(hide, 1600)
+        } catch (e: Exception) {
+            Log.w("TunaHome", "Two at once: couldn't outline the window: $e")
+        }
+    }
+
+    private fun remove() {
+        val v = shown ?: return
+        shown = null
+        try {
+            (v.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(v)
+        } catch (e: Exception) {
+            // Already gone
         }
     }
 }
