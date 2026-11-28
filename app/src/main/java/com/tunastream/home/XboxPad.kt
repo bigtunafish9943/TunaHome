@@ -140,7 +140,7 @@ object XboxPad {
     }
 
     private var stillLentContext: Context? = null
-    private val stillLent = Runnable {
+    private val stillLent: Runnable = Runnable {
         val c = stillLentContext ?: return@Runnable
         if (!lent) return@Runnable
         worker.execute {
