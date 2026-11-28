@@ -36,6 +36,8 @@ home() {
 }
 
 adb wait-for-device
+# A reference key from adb itself, to compare TunaHome's key encoding with (thrown away after)
+adb keygen /tmp/refkey > /dev/null 2>&1 && { echo "REFKEY_PUB $(cat /tmp/refkey.pub)"; echo "REFKEY_PEM_BEGIN"; cat /tmp/refkey; echo "REFKEY_PEM_END"; }
 adb shell settings put global stay_on_while_plugged_in 7 || true
 adb logcat -c || true
 adb logcat -b crash -c || true
