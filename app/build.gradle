@@ -87,3 +87,11 @@ dependencies {
     // Two at once: opening TV apps in windows uses a part of Android not open to apps
     implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:6.1'
 }
+
+// Each check's result in the build's log, passed or not
+tasks.withType(Test).configureEach {
+    testLogging {
+        events "passed", "skipped", "failed"
+        exceptionFormat "full"
+    }
+}
