@@ -382,9 +382,11 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     echo "TunaHome had a problem on the Android TV emulator: see this job's log and the tv-check files." >> "$GITHUB_STEP_SUMMARY"
   fi
 fi
-# Last, as it may restart the emulator's adb: reported, not failed
-# TunaHome's own connection to the TV's debugging shell, as a viewer sets it up: Control the TV,
-# Connect, then the TV's "Always allow". On the emulator the shell's port is reached through adb.
+# ---------------------------------------------------------------------------------------------
+# Every Two at once and controller scenario, through TunaHome's own code. The emulator's debugging
+# connection doesn't listen on the network, so a stand-in for it (TunaHome's helper, run as the
+# shell) does; everything else is TunaHome as it runs on a TV. Each scenario checks what the TV
+# really did (window modes and places, muting, the TV's size) and any failure stops the release.
 tap_text() {
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
   local b
@@ -398,74 +400,136 @@ tap_text() {
     echo "not found"
   fi
 }
-control_check="not tried"
-ui_texts() {
+ui_all() {
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
-  adb shell cat /sdcard/ui.xml | tr -d '\r' | grep -oE 'text="[^"]+"' | head -20 | paste -sd'|'
+  adb shell cat /sdcard/ui.xml | tr -d '\r' | grep -oE 'text="[^"]+"' | paste -sd'|'
 }
-# The Controller page and its self-test (on the emulator: no adapter, no debugging connection)
-home controller; sleep 4
-echo "Controller page: $(ui_texts 2>/dev/null || true)"
-echo "Self-test: $(tap_text 'Self-test')"; sleep 12
-adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
-echo "Self-test said: $(adb shell cat /sdcard/ui.xml | tr -d '\r' | grep -oE 'text="[^"]*[✓✗][^"]*"' | head -3)"
-key KEYCODE_BACK; key KEYCODE_BACK
-try_connect() {
-  home tv_control; sleep 4
-  echo "Screen: $(ui_texts)"
-  echo "Connect: $(tap_text 'Connect')"; sleep 4
-  echo "Screen: $(ui_texts)"
-  echo "Always allow: $(tap_text 'Always allow.*')"; sleep 1
-  echo "OK: $(tap_text 'OK|Allow')"; sleep 6
-  adb logcat -d | grep -E "TunaHome.*TV (shell|control)" | tail -6
-  [ "$(adb shell settings get global enable_freeform_support | tr -d '\r')" = "1" ]
+scenarios_failed=0
+scen() {
+  if [ "$2" = ok ]; then echo "SCENARIO ok:     $1"; else echo "SCENARIO FAILED: $1: $2"; scenarios_failed=1; fi
 }
-adb shell settings put global enable_freeform_support 0
-connected=0
-echo "== Control the TV, through adb reverse:"
-if adb reverse tcp:5555 tcp:5555 > /dev/null && try_connect; then connected=1; fi
-if [ "$connected" = 0 ]; then
-  adb reverse --remove-all || true
-  echo "== Control the TV, with adbd listening on the network (adb tcpip):"
-  timeout 20 adb tcpip 5555; sleep 8; timeout 30 adb wait-for-device
-  echo "nc: $(adb shell 'nc -z 127.0.0.1 5555 && echo open || echo closed' | tr -d '\r')"
-  if try_connect; then connected=1; fi
-fi
-if [ "$connected" = 0 ]; then
-  # This emulator has no "Allow" prompt to answer: put TunaHome's key among the trusted ones
-  # (as Always allow does), which also proves the key and its signature are right
-  echo "== Control the TV, with TunaHome's key trusted the way Always allow would:"
-  timeout 30 adb root; sleep 4; timeout 30 adb wait-for-device
-  adb shell "cat /data/data/$PKG/files/tv_shell/key.adb >> /data/misc/adb/adb_keys; chmod 644 /data/misc/adb/adb_keys; wc -c /data/misc/adb/adb_keys"
-  timeout 20 adb tcpip 5555; sleep 8; timeout 30 adb wait-for-device
-  if try_connect; then connected=1; control_check_how="with the key trusted"; fi
-fi
-if [ "$connected" = 1 ]; then
-  control_check="connected ${control_check_how:-} (it turned the window settings on itself)"
-  if [ -n "${app2:-}" ]; then
-    adb shell monkey -p "$app2" -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null 2>&1; sleep 4
-    echo "== Two at once through the connection, $app2 already open full screen:"
-    home two_at_once "$app1,$app2,1"; sleep 10; tasks
-    shot 28-two-at-once-controlled 1
-    if [ "$(tasks | grep -E "$app1|$app2" | grep -c 'mode=freeform')" -ge 2 ]; then
-      control_check="$control_check; both apps in windows"
-    else
-      control_check="$control_check; NOT both in windows"
-    fi
-    home two_at_once end; sleep 8; tasks
-    if tasks | grep -E "$app1|$app2" | grep -q 'mode=freeform'; then
-      control_check="$control_check; turning off did NOT put both back full screen"
-    else
-      control_check="$control_check; turning off put both back full screen"
-    fi
-    clear_tasks "$pat"
+# A task's mode and place from the helper: "<mode> <l> <t> <r> <b>"
+place_of() { helper tasks | grep -E "^task [0-9]+ $1 " | head -1 | cut -d' ' -f4-8; }
+# Which of the two is in front (has the remote)
+front_of() { helper tasks | grep -E "^task [0-9]+ ($app1|$app2) " | head -1 | cut -d' ' -f3; }
+muted() { adb shell appops get "$1" PLAY_AUDIO | tr -d '\r' | grep -q "PLAY_AUDIO: ignore"; }
+override() { adb shell wm density | tr -d '\r' | grep -oE "Override density: [0-9]+" | grep -oE "[0-9]+"; }
+two() { home two_at_once "$1"; sleep "${2:-6}"; }
+
+if [ -n "${app2:-}" ]; then
+  adb shell settings put secure enabled_accessibility_services "$PKG/$PKG.HomeButtonService"
+  adb shell settings put secure accessibility_enabled 1
+  adb shell settings put global enable_freeform_support 0
+  adb shell settings put global force_resizable_activities 0
+  adb shell "CLASSPATH=$apk nohup app_process /system/bin com.tunastream.home.ShellTool test-adbd 5555 > /data/local/tmp/test-adbd.log 2>&1 &"
+  sleep 4
+  echo "Stand-in: $(adb shell cat /data/local/tmp/test-adbd.log | tr -d '\r' | head -2)"
+
+  # 1. Control the TV sees the connection
+  home tv_control; sleep 5
+  if ui_all | grep -q "TunaHome can control the TV"; then scen "Control the TV connects" ok; else scen "Control the TV connects" "$(ui_all | cut -c1-200)"; fi
+  key KEYCODE_BACK
+
+  # 2. Side by side, with the second already open full screen
+  adb shell monkey -p "$app2" -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null 2>&1; sleep 4
+  two "$app1,$app2,1" 14
+  [ "$(adb shell settings get global enable_freeform_support | tr -d '\r')" = 1 ] && scen "it turns the window settings on" ok || scen "it turns the window settings on" "still off"
+  p1=$(place_of "$app1"); p2=$(place_of "$app2")
+  [ "$p1" = "5 0 273 948 806" ] && scen "side by side: first window" ok || scen "side by side: first window" "$p1"
+  [ "$p2" = "5 972 273 1920 806" ] && scen "side by side: second (was open) window" ok || scen "side by side: second (was open) window" "$p2"
+  [ "$(override)" = 160 ] && scen "fit: drawn at 160 dpi" ok || scen "fit: drawn at 160 dpi" "override $(override)"
+  shot 30-scenario-side-by-side 1
+
+  # 3. Sound
+  two sound:1 5
+  if ! muted "$app1" && muted "$app2"; then scen "sound from the first only" ok; else scen "sound from the first only" "wrong apps muted"; fi
+  two sound:2 5
+  if muted "$app1" && ! muted "$app2"; then scen "sound from the second only" ok; else scen "sound from the second only" "wrong apps muted"; fi
+  two sound:0 5
+  if ! muted "$app1" && ! muted "$app2"; then scen "sound from both" ok; else scen "sound from both" "still muted"; fi
+
+  # 4. Swapping the remote, from the menu and with Back held on a remote (a stand-in remote button)
+  before=$(front_of); two switch 5; after=$(front_of)
+  [ -n "$before" ] && [ "$before" != "$after" ] && scen "swap the remote" ok || scen "swap the remote" "$before then $after"
+  {
+    echo '{"id":"7","command":"register","name":"Remote for the check","vid":"0x18d1","pid":"0x7777","bus":"usb","descriptor":["0x05","0x0c","0x09","0x01","0xa1","0x01","0x0a","0x24","0x02","0x15","0x00","0x25","0x01","0x75","0x01","0x95","0x01","0x81","0x02","0x75","0x07","0x95","0x01","0x81","0x03","0xc0"]}'
+    echo '{"id":"7","command":"delay","duration":"3000"}'
+    echo '{"id":"7","command":"report","report":["0x01"]}'
+    echo '{"id":"7","command":"delay","duration":"900"}'
+    echo '{"id":"7","command":"report","report":["0x00"]}'
+    echo '{"id":"7","command":"delay","duration":"3000"}'
+  } | timeout 15 adb shell hid - > /dev/null 2>&1
+  held=$(front_of)
+  [ -n "$after" ] && [ "$held" != "$after" ] && scen "holding Back swaps the remote" ok || scen "holding Back swaps the remote" "$after then $held"
+
+  # 5. In a corner: the first full screen, the second in the top right (medium), then bottom right (small)
+  two layout:3 8
+  p1=$(place_of "$app1"); p2=$(place_of "$app2")
+  [ "${p1%% *}" = 1 ] && scen "corner: the big one full screen" ok || scen "corner: the big one full screen" "$p1"
+  [ "$p2" = "5 1239 48 1872 404" ] && scen "corner: top right, medium" ok || scen "corner: top right, medium" "$p2"
+  [ "$(front_of)" = "$app2" ] && scen "corner: the corner one on top" ok || scen "corner: the corner one on top" "$(front_of)"
+  two corner:2:0 6
+  p2=$(place_of "$app2")
+  [ "$p2" = "5 1392 762 1872 1032" ] && scen "corner: bottom right, small" ok || scen "corner: bottom right, small" "$p2"
+  shot 31-scenario-corner 1
+
+  # 6. Swap places: the first goes in the corner
+  two swap 8
+  p1=$(place_of "$app1"); p2=$(place_of "$app2")
+  [ "$p1" = "5 1392 762 1872 1032" ] && [ "${p2%% *}" = 1 ] && scen "swap places" ok || scen "swap places" "$p1 / $p2"
+  two swap 8
+
+  # 7. Fit off and on again
+  two fit:0 5
+  [ -z "$(override)" ] && scen "fit off: the TV's own size" ok || scen "fit off: the TV's own size" "override $(override)"
+  two fit:1 5
+  [ -n "$(override)" ] && scen "fit on again" ok || scen "fit on again" "no override"
+
+  # 8. Turn off: every window full screen, the TV's own size, all sound back
+  two sound:1 4
+  two end 10
+  if tasks | grep -E "$app1|$app2" | grep -q "mode=freeform"; then scen "turn off: all full screen" "a window is left"; else scen "turn off: all full screen" ok; fi
+  [ -z "$(override)" ] && scen "turn off: the TV's own size" ok || scen "turn off: the TV's own size" "override $(override)"
+  if ! muted "$app1" && ! muted "$app2"; then scen "turn off: sound back" ok; else scen "turn off: sound back" "still muted"; fi
+
+  # 9. A third app opened while it's on ends it
+  third=$(adb shell cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER \
+    | tr -d '\r' | grep -oE '[a-zA-Z0-9_.]+/[a-zA-Z0-9_.$]+' | cut -d/ -f1 | grep -vE "^($PKG|$app1|$app2)\$" | sort -u | head -1)
+  if [ -n "$third" ]; then
+    two "$app1,$app2,1" 14
+    adb shell monkey -p "$third" -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null 2>&1; sleep 10
+    if tasks | grep -E "$app1|$app2" | grep -q "mode=freeform"; then scen "another app ($third) ends it" "windows left"; else scen "another app ($third) ends it" ok; fi
+    [ -z "$(override)" ] && scen "another app: the TV's own size" ok || scen "another app: the TV's own size" "override $(override)"
+  else
+    echo "SCENARIO skipped: another app ends it (no third app on this emulator)"
   fi
-else
-  control_check="NOT connected"
+
+  # 10. A saved pair's card starts the pair; Turn off after
+  two "$app1,$app2,0" 14
+  p1=$(place_of "$app1")
+  [ "${p1%% *}" = 5 ] && scen "one big, one small" ok || scen "one big, one small" "$p1"
+  two end 10
+
+  # 11. The self-test, on the Controller page
+  home controller; sleep 4
+  tap_text 'Self-test' > /dev/null; sleep 14
+  said=$(ui_all)
+  echo "$said" | grep -q "✓ The TV's debugging connection answers" && scen "self-test: connection" ok || scen "self-test: connection" "$(echo "$said" | grep -oE '[✓✗][^&|]*' | head -4 | paste -sd';')"
+  echo "$said" | grep -q "✓ The TV makes the controller TunaHome hands it" && scen "self-test: the TV makes a controller" ok || scen "self-test: the TV makes a controller" "not shown"
+  echo "$said" | grep -q "✓ The window helper for Two at once answers" && scen "self-test: window helper" ok || scen "self-test: window helper" "not shown"
+  key KEYCODE_BACK; key KEYCODE_BACK
+
+  adb shell "pkill -f test-adbd" > /dev/null 2>&1 || true
+  adb shell settings put global enable_freeform_support 0
+  adb shell settings put global force_resizable_activities 0
+  adb shell wm density reset
+  # Nothing stopped along the way
+  adb logcat -d -b crash > "$OUT/crash-scenarios.txt" || true
+  if grep -q "Process: $PKG" "$OUT/crash-scenarios.txt"; then
+    echo "TunaHome stopped with an error during the scenarios:"; grep -A 30 "Process: $PKG" "$OUT/crash-scenarios.txt" | head -60
+    scenarios_failed=1
+  fi
 fi
-echo "Control the TV: $control_check"
-adb reverse --remove-all || true
-adb shell settings put global enable_freeform_support 0
-adb shell settings put global force_resizable_activities 0
-[ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "Control the TV on the emulator: $control_check." >> "$GITHUB_STEP_SUMMARY"
+[ "$scenarios_failed" = 0 ] || problems=1
+[ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "Scenarios: $( [ "$scenarios_failed" = 0 ] && echo 'every one passed' || echo 'some FAILED, see the log' )." >> "$GITHUB_STEP_SUMMARY"
 exit "$problems"

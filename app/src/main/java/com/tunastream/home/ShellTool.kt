@@ -26,6 +26,10 @@ object ShellTool {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        if (args.isNotEmpty() && args[0] == "test-adbd") {
+            TestAdbd.serve(args.getOrNull(1)?.toIntOrNull() ?: 5555)
+            return
+        }
         if (args.isNotEmpty() && args[0] != "serve") {
             println(answer(args.joinToString(" ")))
             return
@@ -100,5 +104,146 @@ object ShellTool {
     private fun front(taskId: Int): Boolean {
         method("setFocusedTask", Int::class.javaPrimitiveType!!).invoke(service, taskId)
         return true
+    }
+}
+
+/**
+ * For the automatic checks on each build only: the emulator's debugging connection doesn't
+ * listen on the network, so this stands in for it (run as the shell by the check, never by
+ * TunaHome): the same messages as the TV's own, any key allowed, each "shell:" or "exec:"
+ * command run as the shell. TunaHome's own code then drives everything as it would on a TV.
+ */
+object TestAdbd {
+    private const val A_CNXN = 0x4e584e43
+    private const val A_AUTH = 0x48545541
+    private const val A_OPEN = 0x4e45504f
+    private const val A_OKAY = 0x59414b4f
+    private const val A_CLSE = 0x45534c43
+    private const val A_WRTE = 0x45545257
+
+    private class Msg(val command: Int, val arg0: Int, val arg1: Int, val data: ByteArray)
+
+    private fun read(input: java.io.DataInputStream): Msg {
+        val h = ByteArray(24)
+        input.readFully(h)
+        val b = java.nio.ByteBuffer.wrap(h).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val c = b.int
+        val a0 = b.int
+        val a1 = b.int
+        val n = b.int
+        val data = ByteArray(n)
+        input.readFully(data)
+        return Msg(c, a0, a1, data)
+    }
+
+    private class Conn(val socket: java.net.Socket) {
+        val input = java.io.DataInputStream(socket.getInputStream().buffered())
+        val output = socket.getOutputStream().buffered()
+        fun send(c: Int, a0: Int, a1: Int, data: ByteArray = ByteArray(0)) = synchronized(output) {
+            var sum = 0
+            for (x in data) sum += x.toInt() and 0xff
+            output.write(java.nio.ByteBuffer.allocate(24).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .putInt(c).putInt(a0).putInt(a1).putInt(data.size).putInt(sum).putInt(c xor -1).array())
+            output.write(data)
+            output.flush()
+        }
+    }
+
+    private class Stream(val id: Int, val peer: Int, val process: Process) {
+        val canSend = java.util.concurrent.Semaphore(1)
+        @Volatile var closed = false
+    }
+
+    fun serve(port: Int) {
+        val server = java.net.ServerSocket(port, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        println("test adbd on $port")
+        System.out.flush()
+        while (true) {
+            val socket = server.accept()
+            Thread { handle(Conn(socket)) }.start()
+        }
+    }
+
+    private fun handle(conn: Conn) {
+        val streams = java.util.concurrent.ConcurrentHashMap<Int, Stream>()
+        var next = 1000
+        try {
+            while (true) {
+                val m = read(conn.input)
+                when (m.command) {
+                    A_CNXN -> conn.send(A_AUTH, 1, 0, ByteArray(20) { (it * 13).toByte() })
+                    A_AUTH -> conn.send(A_CNXN, 0x01000000, 256 * 1024, "device::ro.product.name=tunahome-check;\u0000".toByteArray())
+                    A_OPEN -> {
+                        val service = String(m.data).trimEnd('\u0000')
+                        val command = service.substringAfter(':')
+                        val process = ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start()
+                        val s = Stream(++next, m.arg0, process)
+                        streams[s.id] = s
+                        conn.send(A_OKAY, s.id, s.peer)
+                        Thread {
+                            val buf = ByteArray(4096)
+                            try {
+                                while (true) {
+                                    val n = process.inputStream.read(buf)
+                                    if (n < 0) break
+                                    s.canSend.acquire()
+                                    if (s.closed) break
+                                    conn.send(A_WRTE, s.id, s.peer, buf.copyOf(n))
+                                }
+                            } catch (e: Exception) {
+                                // Closed
+                            }
+                            if (!s.closed) {
+                                s.closed = true
+                                try {
+                                    conn.send(A_CLSE, s.id, s.peer)
+                                } catch (e: Exception) {
+                                    // The other side went
+                                }
+                            }
+                            streams.remove(s.id)
+                        }.start()
+                    }
+                    A_WRTE -> streams[m.arg1]?.let {
+                        try {
+                            it.process.outputStream.write(m.data)
+                            it.process.outputStream.flush()
+                        } catch (e: Exception) {
+                            // The command ended
+                        }
+                        conn.send(A_OKAY, it.id, it.peer)
+                    }
+                    A_OKAY -> streams[m.arg1]?.canSend?.release()
+                    A_CLSE -> streams.remove(m.arg1)?.let {
+                        it.closed = true
+                        it.canSend.release()
+                        try {
+                            it.process.outputStream.close()
+                        } catch (e: Exception) {
+                            // Already closed
+                        }
+                        Thread {
+                            Thread.sleep(3000)
+                            it.process.destroy()
+                        }.start()
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            // The client went: its commands end with it
+            streams.values.forEach {
+                try {
+                    it.process.outputStream.close()
+                } catch (x: Exception) {
+                    // Already closed
+                }
+                it.process.destroy()
+            }
+            try {
+                conn.socket.close()
+            } catch (x: Exception) {
+                // Already closed
+            }
+        }
     }
 }

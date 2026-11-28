@@ -801,6 +801,21 @@ class TwoUpActivity : Activity() {
             finish()
             return
         }
+        // One change at a time, as the phone remote and the automatic checks send them
+        intent.getStringExtra(EXTRA_COMMAND)?.let { command ->
+            val p = command.split(':')
+            when (p[0]) {
+                "switch" -> TwoUp.switchRemote(this)
+                "swap" -> TwoUp.swap(this)
+                "sound" -> p.getOrNull(1)?.toIntOrNull()?.let { TwoUp.setSound(this, it.coerceIn(0, 2)) }
+                "layout" -> p.getOrNull(1)?.toIntOrNull()?.let { if (it == TwoUp.CORNER) TwoUp.setCorner(this) else TwoUp.setLayout(this, it.coerceIn(0, 2)) }
+                "corner" -> TwoUp.setCorner(this, place = p.getOrNull(1)?.toIntOrNull() ?: 0, size = p.getOrNull(2)?.toIntOrNull() ?: 1)
+                "fit" -> TwoUp.setFit(this, p.getOrNull(1) == "1")
+                "start" -> TwoUp.startChosen(this)
+            }
+            finish()
+            return
+        }
         // Whether TunaHome may use the TV's debugging connection decides what the menu offers
         kotlin.concurrent.thread(name = "TunaHome two at once") {
             val controlled = TwoUp.checkControl(this)
@@ -966,6 +981,7 @@ class TwoUpActivity : Activity() {
         const val EXTRA_SECOND = "two_up_second"
         const val EXTRA_LAYOUT = "two_up_layout"
         const val EXTRA_END = "two_up_end"
+        const val EXTRA_COMMAND = "two_up_command"
 
         fun open(context: Context, arg: String? = null) {
             val intent = Intent(context, TwoUpActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -975,6 +991,8 @@ class TwoUpActivity : Activity() {
                     .putExtra(EXTRA_LAYOUT, parts.getOrNull(2)?.toIntOrNull() ?: TwoUp.BIG_AND_SMALL)
             } else if (arg == "end") {
                 intent.putExtra(EXTRA_END, true)
+            } else if (arg != null) {
+                intent.putExtra(EXTRA_COMMAND, arg)
             }
             context.startActivity(intent)
         }
