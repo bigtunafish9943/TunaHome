@@ -249,6 +249,12 @@ if [ -n "${app2:-}" ]; then
   if [ -n "$tid" ]; then
     echo "== Helper: $app2 (task $tid) into a window at 960,270-1920,810, then back"
     helper "mode $tid 5" "place $tid 960 270 1920 810" tasks | tee "$OUT/helper-window.txt"
+    echo "== Fit: the window's room at the screen's own density, then at half"
+    adb shell wm density | tr -d '\r'
+    adb shell dumpsys activity activities | tr -d '\r' | grep -oE "w[0-9]+dp h[0-9]+dp" | sort | uniq -c | sort -rn | head -4
+    adb shell wm density 160; sleep 4
+    adb shell dumpsys activity activities | tr -d '\r' | grep -oE "w[0-9]+dp h[0-9]+dp" | sort | uniq -c | sort -rn | head -4
+    adb shell wm density reset; sleep 3
     helper "mode $tid 1" tasks | tee "$OUT/helper-full.txt"
     if grep -qE "^task $tid $app2 5 960 270 1920 810" "$OUT/helper-window.txt" && grep -qE "^task $tid $app2 1 " "$OUT/helper-full.txt"; then
       helper_check="an open one-copy app went into a window, was placed exactly, and went back full screen"

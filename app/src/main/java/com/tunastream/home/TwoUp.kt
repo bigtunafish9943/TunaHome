@@ -44,6 +44,8 @@ object TwoUp {
     private const val OWN = "two_up_own_"
     private const val CONTROL_OK = "two_up_control_ok"
     private const val FOCUS = "two_up_focus"
+    private const val FIT = "two_up_fit"
+    private const val DENSITY_SET = "two_up_density_set"
 
     /** The first app big and the second small beside it, both the same size, or where they were put. */
     const val BIG_AND_SMALL = 0
@@ -192,6 +194,8 @@ object TwoUp {
     private fun startControlled(context: Context, first: String, second: String): Boolean {
         if (!checkControl(context)) return false
         if (!ready(context)) TvControl.allowWindows(context)
+        // The size first, so each app lays itself out once
+        applyFit(context)
         val placed = ArrayList<Int>()
         for ((which, pkg) in listOf(1 to second, 0 to first)) {
             val task = openAndFind(context, pkg)
@@ -210,8 +214,69 @@ object TwoUp {
         return true
     }
 
+    /** Whether each app is drawn as if full screen and shrunk to its window (the TV's density lowered). */
+    fun fit(context: Context): Boolean = Prefs.of(context).getBoolean(FIT, true)
+
+    fun setFit(context: Context, on: Boolean) {
+        Prefs.of(context).edit().putBoolean(FIT, on).apply()
+        val app = context.applicationContext
+        worker.execute { if (active(app)) applyFit(app) else resetSize(app) }
+    }
+
+    /**
+     * Apps lay themselves out for the room their window gives them, and a TV app in half the
+     * screen has half the room it was made for, so its menus spill out. With the whole TV drawn
+     * at a lower density, the bigger window gets as much room as a whole screen had: each app
+     * looks like itself, made smaller. Put back when Two at once ends (off the main thread).
+     */
+    private fun applyFit(context: Context) {
+        if (!fit(context)) {
+            resetSize(context)
+            return
+        }
+        val physical = TvControl.physicalDensity(context) ?: return
+        val screen = screen(context)
+        val widest = maxOf(boundsOf(context, 0).width(), boundsOf(context, 1).width())
+        val share = widest.toFloat() / screen.width()
+        if (share >= 0.95f) {
+            resetSize(context)
+            return
+        }
+        val dpi = (Math.round(physical * share / 8f) * 8).coerceIn(120, physical)
+        if (TvControl.setDensity(context, dpi)) {
+            Prefs.of(context).edit().putBoolean(DENSITY_SET, true).apply()
+            Log.i(TAG, "Two at once: drawn at $dpi dpi (the screen's own is $physical) so the apps fit their windows")
+        }
+    }
+
+    /** The TV's own size back, if Two at once changed it (off the main thread). */
+    fun resetSize(context: Context) {
+        if (!Prefs.of(context).getBoolean(DENSITY_SET, false)) return
+        if (TvControl.setDensity(context, null)) {
+            Prefs.of(context).edit().putBoolean(DENSITY_SET, false).apply()
+        }
+    }
+
+    /** By hand (the Two at once app): the TV's own size back, whatever set it. */
+    fun resetSizeNow(context: Context) {
+        val app = context.applicationContext
+        worker.execute {
+            if (TvControl.setDensity(app, null)) {
+                Prefs.of(app).edit().putBoolean(DENSITY_SET, false).apply()
+                main.post { Toast.makeText(app, R.string.two_up_size_reset_done, Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    /** After a window was moved or resized by hand: the fit follows its new size. */
+    fun refit(context: Context) {
+        val app = context.applicationContext
+        worker.execute { if (active(app)) applyFit(app) }
+    }
+
     /** Puts both windows where the layout says (or where they were put). */
     private fun applyPlaces(context: Context) {
+        applyFit(context)
         val tasks = TvControl.tasks(context) ?: return
         for ((which, pkg) in listOf(0 to first(context), 1 to second(context))) {
             val task = tasks.firstOrNull { it.pkg == pkg } ?: continue
@@ -245,7 +310,12 @@ object TwoUp {
     fun tidyUp(context: Context) {
         if (active(context)) return
         val app = context.applicationContext
-        worker.execute { if (TvShell.state(app) == TvShell.State.READY) unmuteAll(app) }
+        worker.execute {
+            if (TvShell.state(app) == TvShell.State.READY) {
+                unmuteAll(app)
+                resetSize(app)
+            }
+        }
     }
 
     /** Which one has the sound; kept for next time. */
@@ -444,6 +514,7 @@ object TwoUp {
             if (it.isNotEmpty()) Log.w(TAG, "Two at once: still in a window: ${it.joinToString { t -> t.pkg }}")
         }
         unmuteAll(context)
+        resetSize(context)
         Prefs.of(context).edit().putBoolean(ACTIVE, false).apply()
         setWindowed(context, emptySet())
         return front != null

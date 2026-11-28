@@ -104,6 +104,8 @@ class TwoUpMoveActivity : Activity() {
 
     override fun onDestroy() {
         worker.shutdown()
+        // The apps' size follows the window's new size (once, not at every step)
+        TwoUp.refit(this)
         super.onDestroy()
     }
 

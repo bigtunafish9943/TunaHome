@@ -113,6 +113,16 @@ object TvControl {
         "settings put global enable_freeform_support 1",
         "settings put global force_resizable_activities 1") != null
 
+    /** The screen's own density (dots per inch, as Android counts them), or null when the TV can't be asked. */
+    fun physicalDensity(context: Context): Int? {
+        val out = TvShell.run(context, "wm density")?.firstOrNull() ?: return null
+        return Regex("Physical density: (\\d+)").find(out)?.groupValues?.get(1)?.toIntOrNull()
+    }
+
+    /** Draws everything at [dpi] (smaller numbers: everything smaller), or back to the screen's own with null. */
+    fun setDensity(context: Context, dpi: Int?): Boolean =
+        TvShell.run(context, if (dpi == null) "wm density reset" else "wm density $dpi") != null
+
     fun stop() = synchronized(lock) {
         helper?.let {
             it.writeLine("quit")

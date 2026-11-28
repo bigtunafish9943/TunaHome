@@ -151,6 +151,12 @@ class TwoUpAppActivity : BaseActivity() {
                     later()
                 }
             }
+            if (controlled) {
+                row(getString(R.string.two_up_fit), getString(if (TwoUp.fit(this)) R.string.two_up_fit_on else R.string.two_up_fit_off)) {
+                    TwoUp.setFit(this, !TwoUp.fit(this))
+                    build()
+                }
+            }
             if (on && controlled) {
                 row(getString(R.string.two_up_move, a), getString(R.string.two_up_app_move_summary)) {
                     // This screen steps aside, so the window can be seen as it moves
@@ -183,6 +189,9 @@ class TwoUpAppActivity : BaseActivity() {
         row(getString(R.string.tv_control_title),
             getString(if (controlled) R.string.two_up_app_control_on else R.string.two_up_app_control_off)) {
             TvControlActivity.open(this)
+        }
+        if (controlled) {
+            row(getString(R.string.two_up_size_reset), getString(R.string.two_up_size_reset_summary)) { TwoUp.resetSizeNow(this) }
         }
         row(getString(R.string.two_up_undo_title), getString(R.string.two_up_app_undo_summary)) {
             QuietDialog.Builder(this)
