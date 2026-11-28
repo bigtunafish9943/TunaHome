@@ -230,6 +230,13 @@ if [ "$(echo "$two_apps" | tr ',' '\n' | grep -c .)" -ge 2 ]; then
 fi
 echo "Two at once: $two_up"
 
+# The Two at once app: from the TV's apps, and from its card's link
+adb shell am start -n "$PKG/.TwoUpAppActivity" > /dev/null; shot 29-two-at-once-app 4
+key KEYCODE_BACK
+adb shell am start -a android.intent.action.VIEW -d "tunahome://two-at-once" > /dev/null; sleep 4
+if adb shell dumpsys activity activities | tr -d '\r' | grep -q "TwoUpAppActivity"; then echo "Two at once app: opens from its link"; else echo "Two at once app: did NOT open from its link"; fi
+key KEYCODE_BACK
+
 # TunaHome's helper inside the TV's debugging shell: an app already open full screen (one that
 # allows only one copy of itself) into a window, placed, and back to full screen
 apk=$(adb shell pm path "$PKG" | tr -d '\r' | sed 's/^package://' | head -1)

@@ -11,7 +11,7 @@ import java.io.InputStreamReader
  * and bring it forward. It reads one command per line and answers each with one line:
  *
  *   tasks                         -> "task <id> <package> <mode> <l> <t> <r> <b> <visible>" lines, then "ok"
- *   mode <taskId> <mode>          -> 1 full screen, 5 window
+ *   mode <taskId> <mode> [back]   -> 1 full screen, 5 window ("back": without bringing it forward)
  *   place <taskId> <l> <t> <r> <b>
  *   front <taskId>
  *   quit
@@ -43,7 +43,7 @@ object ShellTool {
         val p = line.trim().split(Regex("\\s+"))
         when (p[0]) {
             "tasks" -> tasks() + "ok"
-            "mode" -> ok(setMode(p[1].toInt(), p[2].toInt()))
+            "mode" -> ok(setMode(p[1].toInt(), p[2].toInt(), p.getOrNull(3) != "back"))
             "place" -> ok(place(p[1].toInt(), Rect(p[2].toInt(), p[3].toInt(), p[4].toInt(), p[5].toInt())))
             "front" -> ok(front(p[1].toInt()))
             "ping" -> "ok"
@@ -87,9 +87,9 @@ object ShellTool {
         return out.toString()
     }
 
-    private fun setMode(taskId: Int, mode: Int): Boolean =
+    private fun setMode(taskId: Int, mode: Int, toFront: Boolean): Boolean =
         method("setTaskWindowingMode", Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!)
-            .invoke(service, taskId, mode, true) as Boolean
+            .invoke(service, taskId, mode, toFront) as Boolean
 
     private fun place(taskId: Int, bounds: Rect): Boolean {
         val m = method("resizeTask", Int::class.javaPrimitiveType!!, Rect::class.java, Int::class.javaPrimitiveType!!)

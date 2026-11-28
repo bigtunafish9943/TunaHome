@@ -256,7 +256,7 @@ class SettingsActivity : BaseActivity() {
             PcLink.manage(this) { build() }
         }
         row(R.string.corner_title, getString(R.string.corner_summary)) { CornerActivity.open(this) }
-        row(R.string.two_up_title, getString(R.string.two_up_summary)) { TwoUpActivity.open(this) }
+        row(R.string.two_up_title, getString(R.string.two_up_summary)) { TwoUpAppActivity.open(this) }
         row(R.string.tv_control_title, getString(R.string.tv_control_summary)) { TvControlActivity.open(this) }
         row(R.string.remote_title, getString(if (PhoneRemote.ON.get(this)) R.string.remote_summary_on else R.string.remote_summary)) {
             PhoneRemote.manage(this) { build() }

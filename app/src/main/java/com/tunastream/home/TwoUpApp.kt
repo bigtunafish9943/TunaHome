@@ -1,0 +1,334 @@
+package com.tunastream.home
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.AttributeSet
+import android.util.TypedValue
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import kotlin.concurrent.thread
+
+object TwoUpApp {
+    /** What its card on the home screen opens (the Two at once app's own link). */
+    const val ADDRESS = "tunahome://two-at-once"
+    private const val CARD_ADDED = "two_up_card_added"
+
+    /**
+     * Two at once's card goes in Favourites once, when this version first shows the home screen;
+     * it can be moved or removed like any card, and isn't put back.
+     */
+    fun addCardOnce(home: HomeActivity) {
+        val prefs = Prefs.of(home)
+        if (prefs.getBoolean(CARD_ADDED, false)) return
+        prefs.edit().putBoolean(CARD_ADDED, true).apply()
+        if (Links.all(home).any { it.address == ADDRESS }) return
+        val key = Links.add(home, home.getString(R.string.two_up_title), ADDRESS)
+        Prefs.setFavourites(home, Prefs.favourites(home).apply { add(key) })
+        Apps.forget()
+        home.reload()
+    }
+}
+
+/**
+ * Two at once as an app of its own (in the TV's apps, on the home screen, and at the top of
+ * the home screen while it's on): start it, choose the two apps, which one has the sound, how
+ * they sit, swap them, move or resize either, give either the remote, and turn it off, with
+ * the layout drawn on the right as it is.
+ */
+class TwoUpAppActivity : BaseActivity() {
+    private lateinit var list: LinearLayout
+    private lateinit var status: TextView
+    private lateinit var preview: TwoUpPreview
+    private val rows = ArrayList<View>()
+    private var focusIndex = 0
+    private val main = Handler(Looper.getMainLooper())
+
+    /** Rebuilt a moment after a change goes to the TV, so the screen shows how things are. */
+    private val refresh = Runnable { if (!isFinishing) build() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_two_up)
+        list = findViewById(R.id.list)
+        status = findViewById(R.id.twoUpStatus)
+        preview = findViewById(R.id.twoUpPreview)
+        findViewById<TextView>(R.id.brandVersion)?.text = getString(R.string.version, BuildConfig.VERSION_NAME)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (outOfDate()) {
+            recreate()
+            return
+        }
+        build()
+        // Whether TunaHome may use the TV's debugging connection decides what's offered
+        thread(name = "TunaHome two at once") {
+            val before = TwoUp.controlled(this)
+            val now = TwoUp.checkControl(this)
+            if (now != before) runOnUiThread { if (!isFinishing) build() }
+        }
+    }
+
+    override fun onDestroy() {
+        main.removeCallbacks(refresh)
+        super.onDestroy()
+    }
+
+    private fun later() {
+        main.removeCallbacks(refresh)
+        main.postDelayed(refresh, 1500)
+    }
+
+    private fun build() {
+        list.removeAllViews()
+        rows.clear()
+        val first = TwoUp.first(this)
+        val second = TwoUp.second(this)
+        val a = first?.let { TwoUp.label(this, it) }
+        val b = second?.let { TwoUp.label(this, it) }
+        val on = TwoUp.active(this)
+        val controlled = TwoUp.controlled(this)
+        status.text = when {
+            on && a != null && b != null -> getString(R.string.two_up_app_on, a, b)
+            a != null && b != null -> getString(R.string.two_up_app_off)
+            else -> getString(R.string.two_up_app_choose_first)
+        }
+        preview.show(this, a, b, on)
+
+        if (a != null && b != null) {
+            if (on) {
+                row(getString(R.string.two_up_off), getString(R.string.two_up_app_off_summary)) {
+                    TwoUp.end(this)
+                    finish()
+                }
+            } else {
+                row(getString(R.string.two_up_app_start), getString(R.string.two_up_start, a, b)) {
+                    TwoUp.start(this, first!!, second!!, TwoUp.layout(this),
+                        done = {},
+                        notReady = { Toast.makeText(this, R.string.two_up_not_ready_short, Toast.LENGTH_LONG).show() })
+                    finish()
+                }
+            }
+        }
+        heading(R.string.two_up_app_apps)
+        row(getString(R.string.two_up_app_big), a ?: getString(R.string.two_up_app_none)) { pickApp(0) }
+        row(getString(R.string.two_up_app_small), b ?: getString(R.string.two_up_app_none)) { pickApp(1) }
+        if (a != null && b != null) {
+            row(getString(R.string.two_up_swap), getString(R.string.two_up_app_swap_summary)) {
+                TwoUp.swap(this)
+                build()
+                later()
+            }
+        }
+
+        if (a != null && b != null) {
+            heading(R.string.two_up_app_sound_layout)
+            val sounds = arrayOf(getString(R.string.two_up_sound_both), getString(R.string.two_up_sound_only, a),
+                getString(R.string.two_up_sound_only, b))
+            val layouts = arrayOf(getString(R.string.two_up_big_small), getString(R.string.two_up_halves), getString(R.string.two_up_own))
+            if (controlled) {
+                row(getString(R.string.two_up_sound_title), sounds[TwoUp.sound(this).coerceIn(0, 2)]) {
+                    chooseOne(getString(R.string.two_up_sound_title), sounds.toList(), TwoUp.sound(this)) {
+                        TwoUp.setSound(this, it)
+                        build()
+                    }
+                }
+            }
+            row(getString(R.string.two_up_pick_layout), layouts[TwoUp.layout(this).coerceIn(0, 2)]) {
+                chooseOne(getString(R.string.two_up_pick_layout), layouts.toList(), TwoUp.layout(this)) {
+                    TwoUp.setLayout(this, it)
+                    build()
+                    later()
+                }
+            }
+            if (on && controlled) {
+                row(getString(R.string.two_up_move, a), getString(R.string.two_up_app_move_summary)) {
+                    // This screen steps aside, so the window can be seen as it moves
+                    TwoUpMoveActivity.open(this, 0)
+                    finish()
+                }
+                row(getString(R.string.two_up_move, b), getString(R.string.two_up_app_move_summary)) {
+                    TwoUpMoveActivity.open(this, 1)
+                    finish()
+                }
+            }
+            if (on) {
+                heading(R.string.two_up_app_remote)
+                row(getString(R.string.two_up_remote_to, a), getString(R.string.two_up_app_remote_summary)) {
+                    TwoUp.focus(this, 0)
+                    finish()
+                }
+                row(getString(R.string.two_up_remote_to, b), getString(R.string.two_up_app_remote_summary)) {
+                    TwoUp.focus(this, 1)
+                    finish()
+                }
+            }
+        }
+
+        heading(R.string.two_up_app_setup)
+        row(getString(R.string.tv_control_title),
+            getString(if (controlled) R.string.two_up_app_control_on else R.string.two_up_app_control_off)) {
+            TvControlActivity.open(this)
+        }
+        row(getString(R.string.two_up_undo_title), getString(R.string.two_up_app_undo_summary)) {
+            QuietDialog.Builder(this)
+                .setTitle(R.string.two_up_undo_title)
+                .setMessage(R.string.two_up_undo)
+                .setPositiveButton(R.string.two_up_open_developer) { _, _ ->
+                    try {
+                        startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (e: Exception) {
+                        Toast.makeText(this, R.string.two_up_no_developer, Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+        }
+        (rows.getOrNull(focusIndex) ?: rows.firstOrNull())?.requestFocus()
+    }
+
+    /** The big window's app (0) or the second's (1); while it's on, the new one takes its place. */
+    private fun pickApp(which: Int) {
+        val apps = TwoUp.apps(this)
+        val current = if (which == 0) TwoUp.first(this) else TwoUp.second(this)
+        chooseOne(getString(if (which == 0) R.string.two_up_pick_first else R.string.two_up_pick_second),
+            apps.map { it.second }, apps.indexOfFirst { it.first == current }) { picked ->
+            TwoUp.choose(this, which, apps[picked].first)
+            build()
+            later()
+        }
+    }
+
+    private fun chooseOne(title: String, choices: List<String>, current: Int, then: (Int) -> Unit) {
+        QuietDialog.Builder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(choices.toTypedArray(), current) { dialog, which ->
+                dialog.dismiss()
+                then(which)
+            }
+            .show()
+    }
+
+    private fun row(title: String, summary: String, action: () -> Unit) {
+        val view = layoutInflater.inflate(R.layout.item_setting, list, false)
+        view.findViewById<TextView>(R.id.title).text = title
+        view.findViewById<TextView>(R.id.summary).text = summary
+        val index = rows.size
+        view.setOnClickListener {
+            focusIndex = index
+            action()
+        }
+        view.setOnFocusChangeListener { _, focused -> if (focused) focusIndex = index }
+        Look.styleText(view)
+        list.addView(view)
+        rows.add(view)
+    }
+
+    private fun heading(text: Int) {
+        val view = layoutInflater.inflate(R.layout.item_heading, list, false) as TextView
+        view.setText(text)
+        Look.styleText(view)
+        list.addView(view)
+    }
+
+    companion object {
+        fun open(context: Context) {
+            context.startActivity(Intent(context, TwoUpAppActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+}
+
+/**
+ * The TV drawn small, with the two windows where they go: the first (with the remote) in front,
+ * each named, and which one plays its sound.
+ */
+class TwoUpPreview @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
+    private var screen = Rect(0, 0, 1920, 1080)
+    private var first: Rect? = null
+    private var second: Rect? = null
+    private var labelA: String? = null
+    private var labelB: String? = null
+    private var soundA = true
+    private var soundB = true
+    private var on = false
+
+    private fun colour(attr: Int): Int {
+        val value = TypedValue()
+        context.theme.resolveAttribute(attr, value, true)
+        return value.data
+    }
+
+    private val dp = resources.displayMetrics.density
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2 * dp
+    }
+    private val name = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        textSize = 16 * resources.displayMetrics.scaledDensity
+        isFakeBoldText = true
+    }
+    private val note = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        textSize = 12 * resources.displayMetrics.scaledDensity
+    }
+
+    fun show(context: Context, a: String?, b: String?, on: Boolean) {
+        screen = TwoUp.screen(context)
+        labelA = a
+        labelB = b
+        first = TwoUp.boundsOf(context, 0)
+        second = TwoUp.boundsOf(context, 1)
+        val sound = TwoUp.sound(context)
+        soundA = sound != TwoUp.SOUND_SECOND
+        soundB = sound != TwoUp.SOUND_FIRST
+        this.on = on
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val pad = 4 * dp
+        val scale = minOf((width - 2 * pad) / screen.width(), (height - 2 * pad) / screen.height())
+        val left = (width - screen.width() * scale) / 2
+        val top = (height - screen.height() * scale) / 2
+        fun place(r: Rect) = RectF(left + r.left * scale, top + r.top * scale, left + r.right * scale, top + r.bottom * scale)
+        val radius = 10 * dp
+
+        // The TV
+        val tv = RectF(left, top, left + screen.width() * scale, top + screen.height() * scale)
+        fill.color = colour(R.attr.tsSurface)
+        canvas.drawRoundRect(tv, radius, radius, fill)
+        line.color = colour(R.attr.tsSurfaceBorder)
+        canvas.drawRoundRect(tv, radius, radius, line)
+
+        // The second window behind, then the first (it has the remote) in front
+        val windows = listOf(Triple(second, labelB, soundB) to R.attr.tsAccentSoft, Triple(first, labelA, soundA) to R.attr.tsAccent)
+        for ((w, colourAttr) in windows) {
+            val (rect, label, sound) = w
+            if (rect == null) continue
+            val r = place(rect)
+            fill.color = colour(colourAttr)
+            fill.alpha = if (on) 235 else 140
+            canvas.drawRoundRect(r, radius * 0.6f, radius * 0.6f, fill)
+            name.color = colour(R.attr.tsText)
+            note.color = colour(R.attr.tsText)
+            note.alpha = 200
+            val cy = r.centerY()
+            canvas.drawText(label ?: "?", r.centerX(), cy, name)
+            canvas.drawText(context.getString(if (sound) R.string.two_up_app_with_sound else R.string.two_up_app_muted),
+                r.centerX(), cy + note.textSize * 1.5f, note)
+        }
+    }
+}

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Two at once's banner: a TV with one big window and one small one beside it -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path android:fillColor="#FF14202C" android:pathData="M0,0h320v180h-320z" />
+    <!-- The screen -->
+    <path
+        android:fillColor="#FF1E3142"
+        android:pathData="M44,30h232a10,10 0,0 1,10 10v100a10,10 0,0 1,-10 10h-232a10,10 0,0 1,-10 -10v-100a10,10 0,0 1,10 -10z" />
+    <!-- The big window -->
+    <path
+        android:fillColor="#FF3FA9E0"
+        android:pathData="M54,52h130a6,6 0,0 1,6 6v68a6,6 0,0 1,-6 6h-130a6,6 0,0 1,-6 -6v-68a6,6 0,0 1,6 -6z" />
+    <!-- The small window -->
+    <path
+        android:fillColor="#FFF2B45A"
+        android:pathData="M206,52h60a6,6 0,0 1,6 6v34a6,6 0,0 1,-6 6h-60a6,6 0,0 1,-6 -6v-34a6,6 0,0 1,6 -6z" />
+    <!-- The stand -->
+    <path android:fillColor="#FF1E3142" android:pathData="M140,152h40v6h-40z" />
+</vector>

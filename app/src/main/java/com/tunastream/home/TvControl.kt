@@ -95,7 +95,8 @@ object TvControl {
     /** The newest task of [pkg], if it's open. */
     fun taskOf(context: Context, pkg: String): Task? = tasks(context)?.firstOrNull { it.pkg == pkg }
 
-    fun setMode(context: Context, taskId: Int, mode: Int) = done(ask(context, "mode $taskId $mode"))
+    fun setMode(context: Context, taskId: Int, mode: Int, toFront: Boolean = true) =
+        done(ask(context, "mode $taskId $mode" + if (toFront) "" else " back"))
 
     fun place(context: Context, taskId: Int, r: Rect) = done(ask(context, "place $taskId ${r.left} ${r.top} ${r.right} ${r.bottom}"))
 

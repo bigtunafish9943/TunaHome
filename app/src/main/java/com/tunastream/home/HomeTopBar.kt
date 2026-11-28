@@ -51,6 +51,8 @@ internal fun HomeActivity.setUpTopBar() {
     findViewById<View>(R.id.openSettings).setOnClickListener { openTunaHomeSettings() }
     findViewById<View>(R.id.whoChip).setOnClickListener { WhoActivity.start(this) }
     showWho()
+    findViewById<View>(R.id.twoUpChip).setOnClickListener { TwoUpAppActivity.open(this) }
+    showTwoUp()
 
     val clock = findViewById<TextClock>(R.id.clock)
     when (Look.CLOCK.get(this)) {
@@ -104,6 +106,11 @@ internal fun HomeActivity.setUpTopBar() {
 }
 
 /** Who's in now: their circle and name, when more than one person uses this TV. */
+/** The Two at once button, while it's on. */
+internal fun HomeActivity.showTwoUp() {
+    findViewById<View>(R.id.twoUpChip)?.visibility = if (TwoUp.active(this)) View.VISIBLE else View.GONE
+}
+
 internal fun HomeActivity.showWho() {
     val chip = findViewById<View>(R.id.whoChip) ?: return
     if (Guest.on(this)) {

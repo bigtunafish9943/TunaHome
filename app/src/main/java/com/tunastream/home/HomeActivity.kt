@@ -526,6 +526,8 @@ class HomeActivity : BaseActivity() {
         }
         // A rename or a new photo in settings shows straight away
         showWho()
+        showTwoUp()
+        TwoUpApp.addCardOnce(this)
         // Back from watching something: its place in Watch Next has changed
         weatherHandler.removeCallbacks(watchNextTick)
         watchNextTick.run()

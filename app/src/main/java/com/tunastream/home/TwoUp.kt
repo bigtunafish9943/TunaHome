@@ -278,6 +278,28 @@ object TwoUp {
         worker.execute { if (active(app)) applyPlaces(app) }
     }
 
+    /**
+     * A different app for window [which] (0 the first, 1 the second). While Two at once is on,
+     * the new one takes the window, and the one it replaces goes back full screen, behind,
+     * with its sound.
+     */
+    fun choose(context: Context, which: Int, pkg: String) {
+        val old = if (which == 0) first(context) else second(context)
+        Prefs.of(context).edit().putString(if (which == 0) FIRST else SECOND, pkg).apply()
+        if (old == pkg || !active(context)) return
+        val app = context.applicationContext
+        worker.execute {
+            if (!checkControl(app)) return@execute
+            val a = first(app) ?: return@execute
+            val b = second(app) ?: return@execute
+            if (old != null && old != a && old != b) {
+                TvControl.taskOf(app, old)?.let { TvControl.setMode(app, it.id, TvControl.FULL_SCREEN, toFront = false) }
+                TvControl.setSound(app, old, true)
+            }
+            startControlled(app, a, b)
+        }
+    }
+
     /** Window [which] moved or resized with the remote: there it stays (off the main thread). */
     fun place(context: Context, which: Int, r: Rect) {
         val p = Prefs.of(context)
@@ -581,6 +603,8 @@ class TwoUpActivity : Activity() {
             labels.add(getString(R.string.two_up_off))
             actions.add { TwoUp.end(this) }
         }
+        labels.add(getString(R.string.two_up_all))
+        actions.add { TwoUpAppActivity.open(this) }
         labels.add(getString(R.string.two_up_choose))
         actions.add {
             staying = true

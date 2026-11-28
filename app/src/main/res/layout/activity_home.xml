@@ -154,6 +154,37 @@
                     android:tint="?attr/tsText"
                     android:visibility="gone" />
 
+                <!-- While Two at once is on: opens its app (sound, layout, turning it off) -->
+                <LinearLayout
+                    android:id="@+id/twoUpChip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/icon_button_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="12dp"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/two_up_icon" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:maxLines="1"
+                        android:text="@string/two_up_title"
+                        android:textColor="@color/button_text"
+                        android:textSize="14sp" />
+                </LinearLayout>
+
                 <!-- Who's in now, when more than one person uses this TV: opens Who's watching -->
                 <LinearLayout
                     android:id="@+id/whoChip"

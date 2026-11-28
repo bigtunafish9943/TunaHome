@@ -230,6 +230,29 @@
             android:noHistory="true"
             android:taskAffinity="com.tunastream.home.corner"
             android:theme="@style/TunaHome.Clear" />
+        <!-- Two at once as an app of its own: in the TV's apps, and as a card on the home screen
+             (tunahome://two-at-once) -->
+        <activity
+            android:name=".TwoUpAppActivity"
+            android:banner="@drawable/two_up_banner"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
+            android:exported="true"
+            android:icon="@drawable/two_up_icon"
+            android:label="@string/two_up_title"
+            android:screenOrientation="landscape"
+            android:taskAffinity="com.tunastream.home.twoupapp">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:host="two-at-once" android:scheme="tunahome" />
+            </intent-filter>
+        </activity>
         <!-- TunaReceive borrowing that controller for a game, and giving it back -->
         <receiver
             android:name=".XboxPadReceiver"
