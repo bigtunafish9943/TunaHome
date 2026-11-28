@@ -356,6 +356,30 @@ object TwoUp {
         Prefs.of(context).edit().putStringSet(MUTED, left).apply()
     }
 
+    /** Come and go over everything without being an app the viewer opened (voice search, the TV's own pop-ups). */
+    private val PASSING = setOf("com.android.systemui", "android", "com.google.android.katniss",
+        "com.google.android.apps.mediashell", "com.android.vending.billing")
+
+    /**
+     * Something came to the front. While Two at once is on, an app other than its two (and
+     * TunaHome itself) means the viewer has moved on: Two at once ends, so that app isn't left
+     * drawn small, and the two go back full screen behind it with their sound.
+     */
+    fun frontApp(context: Context, pkg: String) {
+        if (!active(context) || pkg == context.packageName || pkg == first(context) || pkg == second(context) || pkg in PASSING) return
+        val pm = context.packageManager
+        val anApp = try {
+            pm.getLeanbackLaunchIntentForPackage(pkg) != null || pm.getLaunchIntentForPackage(pkg) != null
+        } catch (e: Exception) {
+            false
+        }
+        if (!anApp) return
+        Log.i(TAG, "Two at once: $pkg opened on top; ending Two at once")
+        Prefs.of(context).edit().putBoolean(ACTIVE, false).apply()
+        val app = context.applicationContext
+        worker.execute { if (checkControl(app)) endControlled(app, pkg) }
+    }
+
     /** At start-up: an app muted for Two at once that is no longer on gets its sound back. */
     fun tidyUp(context: Context) {
         if (active(context)) return

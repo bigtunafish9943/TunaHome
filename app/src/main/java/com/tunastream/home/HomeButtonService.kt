@@ -250,6 +250,8 @@ class HomeButtonService : AccessibilityService() {
         val cls = event.className?.toString() ?: ""
         // For Open apps: what came to the front
         OpenApps.note(this, pkg)
+        // Two at once: a third app opened on top means the viewer has moved on
+        TwoUp.frontApp(this, pkg)
         UsageLog.front(this, pkg)
         // Kids mode and daily limits: an app that may not be up gives way
         if (pkg != packageName && Guard.check(this, pkg)) {
