@@ -1269,6 +1269,7 @@
     <string name="two_up_move_hint_move">Moving %1$s. The arrows move it. OK switches to resizing. Back when it\'s right.</string>
     <string name="two_up_move_hint_size">Resizing %1$s. Right and down make it bigger, left and up smaller. OK switches to moving. Back when it\'s right.</string>
     <string name="two_up_off">Turn off: both back full screen</string>
+    <string name="two_up_off_needs_control">TunaHome can\'t reach the TV\'s debugging connection right now, so it can only reopen the first app full screen. Check TunaHome settings, Control the TV.</string>
     <string name="two_up_off_done">Both apps are back full screen, with their sound.</string>
     <string name="two_up_more">Mute, move and resize: Control the TV</string>
     <string name="tv_control_title">Control the TV</string>

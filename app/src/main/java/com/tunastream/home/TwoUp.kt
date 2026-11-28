@@ -426,16 +426,26 @@ object TwoUp {
      * when [inFront] isn't open, so it should be opened the ordinary way.
      */
     private fun endControlled(context: Context, inFront: String): Boolean {
-        val tasks = TvControl.tasks(context) ?: emptyList()
-        val pkgs = listOfNotNull(first(context), second(context), inFront).distinct()
-        for (pkg in pkgs.filter { it != inFront } + inFront) {
-            val task = tasks.firstOrNull { it.pkg == pkg } ?: continue
-            if (task.mode != TvControl.FULL_SCREEN) TvControl.setMode(context, task.id, TvControl.FULL_SCREEN)
+        // Every window goes back full screen, not just the newest copy of each app: earlier
+        // versions (and Two at once without the debugging connection) opened extra copies
+        for (attempt in 0..1) {
+            val tasks = TvControl.tasks(context) ?: break
+            val windowed = tasks.filter { it.mode == TvControl.WINDOW }
+            if (windowed.isEmpty()) break
+            // The one to end in front goes last
+            for (task in windowed.sortedBy { it.pkg == inFront }) {
+                TvControl.setMode(context, task.id, TvControl.FULL_SCREEN, toFront = task.pkg == inFront)
+            }
+            Log.i(TAG, "Two at once: ${windowed.size} window(s) back to full screen")
         }
-        val front = tasks.firstOrNull { it.pkg == inFront }
+        val front = TvControl.tasks(context)?.firstOrNull { it.pkg == inFront }
         front?.let { TvControl.front(context, it.id) }
+        TvControl.tasks(context)?.filter { it.mode == TvControl.WINDOW }?.let {
+            if (it.isNotEmpty()) Log.w(TAG, "Two at once: still in a window: ${it.joinToString { t -> t.pkg }}")
+        }
         unmuteAll(context)
         Prefs.of(context).edit().putBoolean(ACTIVE, false).apply()
+        setWindowed(context, emptySet())
         return front != null
     }
 
@@ -530,6 +540,7 @@ object TwoUp {
             }
             main.post {
                 Prefs.of(app).edit().putBoolean(ACTIVE, false).apply()
+                Toast.makeText(app, R.string.two_up_off_needs_control, Toast.LENGTH_LONG).show()
                 if (!takeBack(app, keep)) launch(app, keep, MODE_FULLSCREEN, null, newTask = false)
                 if (other != null) {
                     main.postDelayed({

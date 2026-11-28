@@ -106,18 +106,18 @@ class TwoUpAppActivity : BaseActivity() {
         preview.show(this, a, b, on)
 
         if (a != null && b != null) {
-            if (on) {
-                row(getString(R.string.two_up_off), getString(R.string.two_up_app_off_summary)) {
-                    TwoUp.end(this)
-                    finish()
-                }
-            } else {
+            if (!on) {
                 row(getString(R.string.two_up_app_start), getString(R.string.two_up_start, a, b)) {
                     TwoUp.start(this, first!!, second!!, TwoUp.layout(this),
                         done = {},
                         notReady = { Toast.makeText(this, R.string.two_up_not_ready_short, Toast.LENGTH_LONG).show() })
                     finish()
                 }
+            }
+            // Always there: also for windows left over from before
+            row(getString(R.string.two_up_off), getString(R.string.two_up_app_off_summary)) {
+                TwoUp.end(this)
+                finish()
             }
         }
         heading(R.string.two_up_app_apps)
