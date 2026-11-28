@@ -325,6 +325,9 @@ object TvShell {
                 lines.offer(partial.substring(0, end).trimEnd('\r'))
                 partial.delete(0, end + 1)
             }
+            // Output nobody reads (the controller's pad runs for days) is let go of, oldest first
+            while (lines.size > 500) lines.poll()
+            if (partial.length > 64 * 1024) partial.setLength(0)
         }
 
         /** Sends to the command's input, once the TV has taken the last piece; false if it has ended. */
