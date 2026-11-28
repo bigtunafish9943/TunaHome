@@ -225,6 +225,37 @@ if [ "$(echo "$two_apps" | tr ',' '\n' | grep -c .)" -ge 2 ]; then
   home open_app "$app1"; sleep 5; tasks
   if tasks | head -3 | grep "$app1" | grep -q "mode=fullscreen"; then two_up="$two_up; reopening full screen worked"; else two_up="$two_up; reopening full screen did NOT work"; fi
   clear_tasks "$pat"
+
+  # What the TV's own debugging shell can do with windows (what TunaHome will ask it for)
+  echo "== Shell: what am says about stacks and tasks"
+  adb shell am help 2>/dev/null | tr -d '\r' | grep -E '^  (stack|task) ' -A1 | head -60
+  stacks() { adb shell am stack list | tr -d '\r' | grep -E "taskId|RootTask|Stack id" | grep -vE "launcher|home|systemui" | head -8; }
+  task_of() { adb shell dumpsys activity activities | tr -d '\r' | grep -E '^    \* Task\{' | grep "$1" | grep -oE '#[0-9]+' | head -1 | tr -d '#'; }
+  echo "== Halves layout, fresh:"; home two_at_once "$app1,$app2,1"; sleep 6; stacks
+  clear_tasks "$pat"; sleep 2
+  adb shell monkey -p "$app1" -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null 2>&1; sleep 4
+  id1=$(task_of "$app1"); echo "== $app1 is task $id1:"; stacks
+  echo "== E1 am start --windowingMode 5 on the open app:"
+  adb shell am start --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p "$app1" 2>&1 | tr -d '\r' | tail -2; sleep 3; stacks
+  echo "== E2 am start --task $id1 --windowingMode 5:"
+  adb shell am start --task "$id1" --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p "$app1" 2>&1 | tr -d '\r' | tail -2; sleep 3; stacks
+  echo "== E3 am task resize $id1 100 100 1000 606:"
+  adb shell am task resize "$id1" 100 100 1000 606 2>&1 | tr -d '\r' | tail -2; sleep 2; stacks
+  echo "== E3b am task resize $id1 100,100,1000,606:"
+  adb shell am task resize "$id1" 100,100,1000,606 2>&1 | tr -d '\r' | tail -2; sleep 2; stacks
+  sid=$(adb shell am stack list | tr -d '\r' | grep "taskId=$id1:" -B1 | grep -oE '(RootTask|Stack) id=[0-9]+' | grep -oE '[0-9]+' | head -1)
+  echo "== E4 am stack resize $sid 200 150 1100 656:"
+  adb shell am stack resize "$sid" 200 150 1100 656 2>&1 | tr -d '\r' | tail -2; sleep 2; stacks
+  echo "== E5 back to full screen with am start --task $id1 --windowingMode 1:"
+  adb shell am start --task "$id1" --windowingMode 1 -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p "$app1" 2>&1 | tr -d '\r' | tail -2; sleep 3; stacks
+  echo "== E6 dumpsys window mode of $app1:"; tasks | grep "$app1"
+  echo "== E7 appops PLAY_AUDIO:"
+  adb shell appops set "$app1" PLAY_AUDIO ignore; adb shell appops get "$app1" PLAY_AUDIO | tr -d '\r'
+  adb shell appops set "$app1" PLAY_AUDIO allow; adb shell appops get "$app1" PLAY_AUDIO | tr -d '\r'
+  echo "== E8 force-stop $app2 then fresh in a window:"
+  adb shell am force-stop "$app2"; sleep 1
+  adb shell am start --windowingMode 5 -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -p "$app2" 2>&1 | tr -d '\r' | tail -2; sleep 3; stacks
+  clear_tasks "$pat"
 fi
 echo "Two at once: $two_up"
 adb shell settings put global enable_freeform_support 0
@@ -289,4 +320,13 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     echo "TunaHome had a problem on the Android TV emulator: see this job's log and the tv-check files." >> "$GITHUB_STEP_SUMMARY"
   fi
 fi
+# Can an app on the TV reach the TV's own debugging shell over the network (port 5555)?
+# Reported only; it's last because it restarts the emulator's adb.
+listening() { adb shell cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | tr -d '\r' | awk '{print $2, $4}' | grep -ciE ':15B3 0A$'; }
+echo "== Port 5555 before: $(listening) listening; service.adb.tcp.port=$(adb shell getprop service.adb.tcp.port | tr -d '\r')"
+timeout 20 adb tcpip 5555 || echo "tcpip failed"
+sleep 6
+timeout 20 adb devices
+timeout 30 adb wait-for-device || echo "no device after tcpip"
+echo "== Port 5555 after: $(timeout 20 adb shell cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | tr -d '\r' | awk '{print $2, $4}' | grep -ciE ':15B3 0A$') listening"
 exit "$problems"
