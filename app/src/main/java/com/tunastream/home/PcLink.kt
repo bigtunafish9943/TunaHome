@@ -93,6 +93,38 @@ object PcLink {
         return JSONObject(stream?.bufferedReader()?.use { it.readText() } ?: "{}")
     }
 
+    // ------------------------------------------------------------------ for the corner (SiteCorner)
+
+    /** The linked PC's web address (https://address:port), its token, and its certificate's pin. */
+    fun base(context: Context): String? = Prefs.of(context).getString(URL_KEY, null)
+    fun token(context: Context): String? = Prefs.of(context).getString(TOKEN, null)
+    fun pin(context: Context): String? = Prefs.of(context).getString(PIN, null)
+
+    /** Whether a certificate is the linked PC's. */
+    fun isLinkedPc(context: Context, cert: X509Certificate): Boolean {
+        val pin = pin(context) ?: return false
+        return sha256(cert) == pin
+    }
+
+    /** Asks the linked PC something (off the main thread): the answer, or an "error" when it can't. */
+    fun call(context: Context, method: String, path: String, body: JSONObject? = null): JSONObject {
+        val base = base(context) ?: return JSONObject().put("error", "not linked")
+        val token = token(context) ?: return JSONObject().put("error", "not linked")
+        return try {
+            val c = open(base + path, pin(context))
+            c.requestMethod = method
+            c.setRequestProperty("Authorization", "Bearer $token")
+            if (body != null) {
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+            }
+            read(c).also { c.disconnect() }
+        } catch (e: Exception) {
+            JSONObject().put("error", e.message ?: e.toString())
+        }
+    }
+
     // ------------------------------------------------------------------ linking
 
     private class Found(val name: String, val base: String)

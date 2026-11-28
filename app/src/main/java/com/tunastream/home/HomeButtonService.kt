@@ -76,6 +76,8 @@ class HomeButtonService : AccessibilityService() {
         serviceInfo = info
         filteringKeys = on
         hotkeys.reset()
+        // A stream in front: the website corner steps aside until it's gone
+        SiteCorner.streamInFront(!on)
     }
 
     /** Shortcuts on Home and Back that work everywhere. */
@@ -96,11 +98,13 @@ class HomeButtonService : AccessibilityService() {
                 // Guest mode ends when the TV sleeps
                 Guest.end(context)
                 pcLink.stop()
+                SiteCorner.remove()
                 return
             }
             if (intent.action == Intent.ACTION_SCREEN_ON) {
                 UsageLog.screen(context, true)
                 pcLink.start()
+                android.os.Handler(mainLooper).postDelayed({ SiteCorner.show() }, 3000)
                 // Give the TV a moment to finish waking, so its own home screen doesn't land on top
                 android.os.Handler(mainLooper).postDelayed({
                     // Who's watching first, if asked for; otherwise the app chosen for waking up
@@ -117,6 +121,8 @@ class HomeButtonService : AccessibilityService() {
         guardHandler.postDelayed(guardTick, GUARD_TICK_MS)
         pcLink.start()
         PhoneRemote.start(this)
+        // The website corner, if it was showing before
+        android.os.Handler(mainLooper).postDelayed({ SiteCorner.show() }, 4000)
         registerReceiver(wakeReceiver, android.content.IntentFilter(Intent.ACTION_SCREEN_ON).apply {
             addAction(Intent.ACTION_SCREEN_OFF)
         })
@@ -131,6 +137,7 @@ class HomeButtonService : AccessibilityService() {
         pcLink.stop()
         pointer.off(false)
         PhoneRemote.stop()
+        SiteCorner.remove()
         if (running === this) {
             running = null
         }
