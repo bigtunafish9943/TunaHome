@@ -230,6 +230,15 @@
             android:noHistory="true"
             android:taskAffinity="com.tunastream.home.corner"
             android:theme="@style/TunaHome.Clear" />
+        <!-- TunaReceive borrowing that controller for a game, and giving it back -->
+        <receiver
+            android:name=".XboxPadReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.tunastream.home.CONTROLLER_LET_GO" />
+                <action android:name="com.tunastream.home.CONTROLLER_TAKE_BACK" />
+            </intent-filter>
+        </receiver>
         <!-- A controller in Xbox mode plugged in: TunaHome passes it on to Android -->
         <activity
             android:name=".XboxPadAttachActivity"

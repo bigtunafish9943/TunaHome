@@ -78,9 +78,9 @@ class HomeButtonService : AccessibilityService() {
         hotkeys.reset()
         // A stream in front: the website corner steps aside until it's gone
         SiteCorner.streamInFront(!on)
-        // The stream is gone: a controller TunaReceive borrowed comes back (TunaReceive says so
-        // itself too; this is in case it couldn't)
-        if (on) XboxPad.takeBack(this, 3000)
+        // The stream may be gone: a controller TunaReceive borrowed comes back once it's free
+        // (TunaReceive says so itself too; this is in case it couldn't)
+        if (on) XboxPad.lookSoon(this)
     }
 
     /** Shortcuts on Home and Back that work everywhere. */

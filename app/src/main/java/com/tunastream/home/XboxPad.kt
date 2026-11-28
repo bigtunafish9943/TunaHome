@@ -95,8 +95,6 @@ object XboxPad {
                         if (gone != null && running?.device?.deviceName == gone.deviceName) stop()
                     }
                     ACTION_PERMISSION -> if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) check(c)
-                    ACTION_LET_GO -> letGo()
-                    ACTION_TAKE_BACK -> takeBack(c, 1500)
                 }
             }
         }
@@ -104,8 +102,6 @@ object XboxPad {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
             addAction(ACTION_PERMISSION)
-            addAction(ACTION_LET_GO)
-            addAction(ACTION_TAKE_BACK)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             context.registerReceiver(r, filter, Context.RECEIVER_EXPORTED)
@@ -128,17 +124,76 @@ object XboxPad {
         stop()
     }
 
-    /** A TunaReceive game is starting: it reads the adapter itself (and rumbles it). */
-    fun letGo() {
+    /**
+     * A TunaReceive game is starting: it reads the adapter itself (and rumbles it). While it has
+     * it, TunaHome looks every few seconds whether it's still in use, and takes it back if not,
+     * so the controller is never left with nothing reading it (a game that ended without saying
+     * so, or one that couldn't take it after all).
+     */
+    fun letGo(context: Context) {
         lent = true
         stop()
+        val app = context.applicationContext
+        main.removeCallbacks(stillLent)
+        stillLentContext = app
+        main.postDelayed(stillLent, 8000)
+    }
+
+    private var stillLentContext: Context? = null
+    private val stillLent = Runnable {
+        val c = stillLentContext ?: return@Runnable
+        if (!lent) return@Runnable
+        worker.execute {
+            if (!lent) return@execute
+            if (inUseElsewhere(c)) {
+                main.postDelayed(stillLent, 5000)
+            } else {
+                Log.i(TAG, "Xbox pad: nothing is reading the controller now; TunaHome takes it back")
+                lent = false
+                main.post { check(c) }
+            }
+        }
+    }
+
+    /** The stream may be over: look soon whether the controller is free (without taking it from anyone). */
+    fun lookSoon(context: Context) {
+        if (!lent) return
+        stillLentContext = context.applicationContext
+        main.removeCallbacks(stillLent)
+        main.postDelayed(stillLent, 3000)
+    }
+
+    /** Whether another app has the controller (a plain claim, which never takes it from anyone). */
+    private fun inUseElsewhere(context: Context): Boolean {
+        val device = wanted(context) ?: return false
+        val usb = context.getSystemService(Context.USB_SERVICE) as UsbManager
+        if (!usb.hasPermission(device)) return true
+        val connection = try {
+            usb.openDevice(device)
+        } catch (e: Exception) {
+            null
+        } ?: return true
+        try {
+            for (i in 0 until device.interfaceCount) {
+                val f = device.getInterface(i)
+                if (f.interfaceClass == UsbConstants.USB_CLASS_VENDOR_SPEC && f.interfaceSubclass == 93 && f.interfaceProtocol == 1) {
+                    if (!connection.claimInterface(f, false)) return true
+                    connection.releaseInterface(f)
+                    return false
+                }
+            }
+            return false
+        } finally {
+            connection.close()
+        }
     }
 
     /** The game is over (or out of sight): back to TunaHome after [delayMs]. */
     fun takeBack(context: Context, delayMs: Long) {
-        if (!lent) return
         lent = false
-        main.postDelayed({ check(context) }, delayMs)
+        main.removeCallbacks(stillLent)
+        val app = context.applicationContext
+        main.postDelayed({ check(app) }, delayMs)
     }
 
     /** Starts reading the adapter if one in Xbox mode is plugged in, TunaHome may use it, and nothing else has it. */
@@ -204,7 +259,8 @@ object XboxPad {
                 break
             }
         }
-        if (iface == null || !connection.claimInterface(iface, true)) {
+        // A plain claim: never taken from another app (TunaReceive in a game) that has it
+        if (iface == null || !connection.claimInterface(iface, false)) {
             Log.w(TAG, "Xbox pad: couldn't take the controller (something else has it)")
             connection.close()
             // TunaReceive may still be letting go of it: a few more tries
@@ -260,7 +316,16 @@ object XboxPad {
             if (n < 0) {
                 // A timeout takes the full second; failing at once means the adapter has gone
                 if (SystemClock.uptimeMillis() - began < 900) {
-                    Log.i(TAG, "Xbox pad: the controller went")
+                    if (wanted(context)?.deviceName == r.device.deviceName) {
+                        // Still plugged in: another app took it; it comes back when that's done
+                        Log.i(TAG, "Xbox pad: another app took the controller")
+                        lent = true
+                        stillLentContext = context.applicationContext
+                        main.removeCallbacks(stillLent)
+                        main.postDelayed(stillLent, 8000)
+                    } else {
+                        Log.i(TAG, "Xbox pad: the controller went")
+                    }
                     break
                 }
                 continue

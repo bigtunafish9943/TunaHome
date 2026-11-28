@@ -88,6 +88,13 @@ object TvShell {
             made
         }
         keys = pair
+        // The public key as the TV keeps it (adb_keys), for reading if something goes wrong
+        try {
+            val text = publicKeyText(pair)
+            File(dir, "key.adb").writeBytes(text.copyOf(text.size - 1) + '\n'.code.toByte())
+        } catch (e: Exception) {
+            // Only for looking at
+        }
         pair
     }
 

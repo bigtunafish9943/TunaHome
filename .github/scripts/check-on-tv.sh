@@ -380,8 +380,17 @@ if [ "$connected" = 0 ]; then
   echo "nc: $(adb shell 'nc -z 127.0.0.1 5555 && echo open || echo closed' | tr -d '\r')"
   if try_connect; then connected=1; fi
 fi
+if [ "$connected" = 0 ]; then
+  # This emulator has no "Allow" prompt to answer: put TunaHome's key among the trusted ones
+  # (as Always allow does), which also proves the key and its signature are right
+  echo "== Control the TV, with TunaHome's key trusted the way Always allow would:"
+  timeout 30 adb root; sleep 4; timeout 30 adb wait-for-device
+  adb shell "cat /data/data/$PKG/files/tv_shell/key.adb >> /data/misc/adb/adb_keys; chmod 644 /data/misc/adb/adb_keys; wc -c /data/misc/adb/adb_keys"
+  timeout 20 adb tcpip 5555; sleep 8; timeout 30 adb wait-for-device
+  if try_connect; then connected=1; control_check_how="with the key trusted"; fi
+fi
 if [ "$connected" = 1 ]; then
-  control_check="connected (it turned the window settings on itself)"
+  control_check="connected ${control_check_how:-} (it turned the window settings on itself)"
   if [ -n "${app2:-}" ]; then
     adb shell monkey -p "$app2" -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null 2>&1; sleep 4
     echo "== Two at once through the connection, $app2 already open full screen:"
