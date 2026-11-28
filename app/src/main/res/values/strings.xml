@@ -1362,6 +1362,19 @@
     <string name="test_pad_not_running">TunaHome isn\'t running the controller: use Start it again</string>
     <string name="test_all_good">Everything works.</string>
     <string name="test_some_broken">Fix the first ✗ and run the self-test again.</string>
+    <string name="two_up_pairs">Saved pairs</string>
+    <string name="two_up_pair_save">Save these two as a card</string>
+    <string name="two_up_pair_save_summary">A card in Favourites that starts these two, laid out and with the sound as now</string>
+    <string name="two_up_pair_saved">Saved: %1$s. Its card is in Favourites.</string>
+    <string name="two_up_pair_summary">Start it, or delete it and its card</string>
+    <string name="two_up_pair_delete">Delete</string>
+    <string name="two_up_pair_gone">That pair isn\'t saved any more.</string>
+    <string-array name="two_up_layouts">
+        <item>One big, one small</item>
+        <item>Side by side, the same size</item>
+        <item>Where I put them</item>
+        <item>In a corner, over the other</item>
+    </string-array>
     <string name="two_up_undo_title">Turn Two at once off</string>
     <string name="two_up_undo">In Developer options, turn off <b>Enable freeform windows</b> and <b>Force activities to be resizable</b>, then restart the TV. Every app opens full screen again.\n\nIf you set them from a PC:\nadb shell settings put global enable_freeform_support 0\nadb shell settings put global force_resizable_activities 0\nthen restart.\n\nAn app still in a window from Two at once goes back full screen when it\'s closed (the TV\'s Settings, Apps, the app, Force stop) or the TV restarts.</string>
     <string name="site_corner_show">Show %1$s in the corner</string>

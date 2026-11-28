@@ -21,6 +21,70 @@ object TwoUpApp {
     /** What its card on the home screen opens (the Two at once app's own link). */
     const val ADDRESS = "tunahome://two-at-once"
     private const val CARD_ADDED = "two_up_card_added"
+    private const val PAIRS = "two_up_pairs"
+
+    /** Two apps and how they sit, saved under a name, with a card of their own that starts them. */
+    class Pair2(val id: String, val name: String, val first: String, val second: String, val layout: Int,
+                val sound: Int, val cornerPlace: Int, val cornerSize: Int)
+
+    fun pairs(context: Context): List<Pair2> = try {
+        val a = org.json.JSONArray(Prefs.of(context).getString(PAIRS, "[]"))
+        (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            Pair2(o.getString("id"), o.getString("name"), o.getString("first"), o.getString("second"),
+                o.optInt("layout"), o.optInt("sound"), o.optInt("cornerPlace"), o.optInt("cornerSize", 1))
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    private fun savePairs(context: Context, list: List<Pair2>) {
+        val a = org.json.JSONArray()
+        list.forEach {
+            a.put(org.json.JSONObject().put("id", it.id).put("name", it.name).put("first", it.first).put("second", it.second)
+                .put("layout", it.layout).put("sound", it.sound).put("cornerPlace", it.cornerPlace).put("cornerSize", it.cornerSize))
+        }
+        Prefs.of(context).edit().putString(PAIRS, a.toString()).apply()
+    }
+
+    private fun pairAddress(id: String) = "$ADDRESS?pair=$id"
+
+    /** The two apps and how they sit now, saved as a card in Favourites. Its name, or null when there's nothing to save. */
+    fun savePair(context: Context): String? {
+        val first = TwoUp.first(context) ?: return null
+        val second = TwoUp.second(context) ?: return null
+        val name = "${TwoUp.label(context, first)} + ${TwoUp.label(context, second)}"
+        val id = java.lang.Long.toString(System.currentTimeMillis(), 36)
+        savePairs(context, pairs(context) + Pair2(id, name, first, second, TwoUp.layout(context), TwoUp.sound(context),
+            TwoUp.cornerPlace(context), TwoUp.cornerSize(context)))
+        val key = Links.add(context, name, pairAddress(id))
+        Prefs.setFavourites(context, Prefs.favourites(context).apply { add(key) })
+        Apps.forget()
+        return name
+    }
+
+    /** A saved pair goes, with its card. */
+    fun deletePair(context: Context, id: String) {
+        savePairs(context, pairs(context).filter { it.id != id })
+        val keys = Links.all(context).filter { it.address == pairAddress(id) }.map { Links.PREFIX + it.id }
+        keys.forEach { Links.remove(context, it) }
+        // Its card goes from Favourites and from any section it was moved to
+        Prefs.setFavourites(context, Prefs.favourites(context).filter { it !in keys })
+        for (row in Rows.load(context)) {
+            if (row.apps.any { it in keys }) Rows.update(context, row.id, restyle = false) { r -> r.apps.removeAll(keys) }
+        }
+        Apps.forget()
+    }
+
+    /** A saved pair's choices made the current ones, then both start. False if it's gone. */
+    fun startPair(context: Context, id: String, notReady: () -> Unit): Boolean {
+        val pair = pairs(context).firstOrNull { it.id == id } ?: return false
+        TwoUp.save(context, pair.first, pair.second, pair.layout)
+        TwoUp.setSound(context, pair.sound)
+        if (pair.layout == TwoUp.CORNER) TwoUp.setCorner(context, pair.cornerPlace, pair.cornerSize)
+        TwoUp.start(context, pair.first, pair.second, pair.layout, done = {}, notReady = notReady)
+        return true
+    }
 
     /**
      * Two at once's card goes in Favourites once, when this version first shows the home screen;
@@ -62,10 +126,19 @@ class TwoUpAppActivity : BaseActivity() {
         status = findViewById(R.id.twoUpStatus)
         preview = findViewById(R.id.twoUpPreview)
         findViewById<TextView>(R.id.brandVersion)?.text = getString(R.string.version, BuildConfig.VERSION_NAME)
+        // A saved pair's card: start it straight away
+        intent.data?.getQueryParameter("pair")?.let { id ->
+            val app = applicationContext
+            if (!TwoUpApp.startPair(this, id) { Toast.makeText(app, R.string.two_up_not_ready_short, Toast.LENGTH_LONG).show() }) {
+                Toast.makeText(this, R.string.two_up_pair_gone, Toast.LENGTH_LONG).show()
+            }
+            finish()
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        if (isFinishing) return
         if (outOfDate()) {
             recreate()
             return
@@ -200,6 +273,27 @@ class TwoUpAppActivity : BaseActivity() {
                 row(getString(R.string.two_up_remote_to, b), getString(R.string.two_up_app_remote_summary)) {
                     TwoUp.focus(this, 1)
                     finish()
+                }
+            }
+        }
+
+        heading(R.string.two_up_pairs)
+        if (a != null && b != null) {
+            row(getString(R.string.two_up_pair_save), getString(R.string.two_up_pair_save_summary)) {
+                TwoUpApp.savePair(this)?.let { Toast.makeText(this, getString(R.string.two_up_pair_saved, it), Toast.LENGTH_LONG).show() }
+                build()
+            }
+        }
+        for (pair in TwoUpApp.pairs(this)) {
+            row(pair.name, getString(R.string.two_up_pair_summary)) {
+                chooseOne(pair.name, listOf(getString(R.string.two_up_app_start), getString(R.string.two_up_pair_delete)), -1) { which ->
+                    if (which == 0) {
+                        TwoUpApp.startPair(this, pair.id) { Toast.makeText(applicationContext, R.string.two_up_not_ready_short, Toast.LENGTH_LONG).show() }
+                        finish()
+                    } else {
+                        TwoUpApp.deletePair(this, pair.id)
+                        build()
+                    }
                 }
             }
         }

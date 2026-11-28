@@ -464,6 +464,51 @@ object TwoUp {
         }
     }
 
+    // ------------------------------------------------------------------ one press each (the phone remote)
+
+    /** The two chosen apps started (a note if none are chosen yet). */
+    fun startChosen(context: Context) {
+        val a = first(context)
+        val b = second(context)
+        if (a == null || b == null) {
+            main.post { Toast.makeText(context, R.string.two_up_app_choose_first, Toast.LENGTH_LONG).show() }
+            return
+        }
+        start(context, a, b, layout(context), notReady = {
+            Toast.makeText(context, R.string.two_up_not_ready_short, Toast.LENGTH_LONG).show()
+        })
+    }
+
+    private fun say(context: Context, text: String) = main.post { Toast.makeText(context, text, Toast.LENGTH_SHORT).show() }
+
+    /** One big and one small, side by side, where they were put, in a corner, and round again. */
+    fun nextLayout(context: Context) {
+        val next = (layout(context) + 1) % 4
+        if (next == CORNER) setCorner(context) else setLayout(context, next)
+        val names = context.resources.getStringArray(R.array.two_up_layouts)
+        say(context, context.getString(R.string.two_up_layout, names[next]))
+    }
+
+    /** Both, the first only, the second only, and round again. */
+    fun nextSound(context: Context) {
+        val next = (sound(context) + 1) % 3
+        setSound(context, next)
+        val a = label(context, first(context))
+        val b = label(context, second(context))
+        say(context, context.getString(R.string.two_up_sound, when (next) {
+            SOUND_FIRST -> context.getString(R.string.two_up_sound_only, a)
+            SOUND_SECOND -> context.getString(R.string.two_up_sound_only, b)
+            else -> context.getString(R.string.two_up_sound_both)
+        }))
+    }
+
+    /** The corner window to the next corner (in a corner layout; it becomes one if it isn't). */
+    fun nextCorner(context: Context) {
+        val next = if (layout(context) == CORNER) (cornerPlace(context) + 1) % 4 else cornerPlace(context)
+        setCorner(context, place = next)
+        say(context, context.resources.getStringArray(R.array.site_corner_places)[next])
+    }
+
     /** Window [which] moved or resized with the remote: there it stays (off the main thread). */
     fun place(context: Context, which: Int, r: Rect) {
         val p = Prefs.of(context)

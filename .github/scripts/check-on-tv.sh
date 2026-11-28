@@ -236,6 +236,8 @@ key KEYCODE_BACK
 adb shell am start -a android.intent.action.VIEW -d "tunahome://two-at-once" > /dev/null; sleep 4
 if adb shell dumpsys activity activities | tr -d '\r' | grep -q "TwoUpAppActivity"; then echo "Two at once app: opens from its link"; else echo "Two at once app: did NOT open from its link"; fi
 key KEYCODE_BACK
+# A saved pair's card whose pair is gone: says so, without stopping
+adb shell am start -a android.intent.action.VIEW -d "tunahome://two-at-once?pair=gone" > /dev/null; sleep 3
 
 # TunaHome's helper inside the TV's debugging shell: an app already open full screen (one that
 # allows only one copy of itself) into a window, placed, and back to full screen
