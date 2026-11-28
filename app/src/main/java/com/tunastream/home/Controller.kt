@@ -79,7 +79,12 @@ class ControllerActivity : BaseActivity() {
             XboxPad.State.NEEDS_CONTROL -> getString(R.string.controller_needs_control, name)
             XboxPad.State.STARTING -> getString(R.string.controller_starting, name)
         }) {
-            if (state == XboxPad.State.NEEDS_CONTROL) TvControlActivity.open(this) else XboxPad.check(this)
+            when (state) {
+                XboxPad.State.NEEDS_CONTROL -> TvControlActivity.open(this)
+                // Asked again (TunaHome otherwise asks once per plug-in)
+                XboxPad.State.NO_USB_ACCESS -> XboxPad.restart(this)
+                else -> XboxPad.check(this)
+            }
         }
         row(getString(R.string.controller_last_pressed), lastPressed?.let { getString(R.string.controller_pressed, it) }
             ?: getString(R.string.controller_press_something)) {}
