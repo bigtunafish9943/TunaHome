@@ -231,6 +231,12 @@ object TwoUp {
     private fun startControlled(context: Context, first: String, second: String): Boolean {
         if (!checkControl(context)) return false
         if (!ready(context)) TvControl.allowWindows(context)
+        // Windows of any other apps (two started before these, a saved pair replaced) go back
+        // full screen, behind, with their sound
+        TvControl.tasks(context)?.filter { it.mode == TvControl.WINDOW && it.pkg != first && it.pkg != second }?.forEach {
+            TvControl.setMode(context, it.id, TvControl.FULL_SCREEN, toFront = false)
+            TvControl.setSound(context, it.pkg, true)
+        }
         // The size first, so each app lays itself out once
         applyFit(context)
         val corner = layout(context) == CORNER
@@ -864,8 +870,11 @@ class TwoUpActivity : Activity() {
                 }
                 labels.add(getString(R.string.two_up_swap))
                 actions.add { TwoUp.swap(this) }
-                labels.add(getString(R.string.two_up_move, a))
-                actions.add { TwoUpMoveActivity.open(this, 0) }
+                // In a corner layout the big one fills the screen: only the corner one moves
+                if (TwoUp.layout(this) != TwoUp.CORNER) {
+                    labels.add(getString(R.string.two_up_move, a))
+                    actions.add { TwoUpMoveActivity.open(this, 0) }
+                }
                 labels.add(getString(R.string.two_up_move, b))
                 actions.add { TwoUpMoveActivity.open(this, 1) }
             }

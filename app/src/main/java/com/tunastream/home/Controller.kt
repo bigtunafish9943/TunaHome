@@ -29,9 +29,11 @@ class ControllerActivity : BaseActivity() {
     private var control: TvShell.State? = null
 
     /** The page follows what happens (a game taking the controller, it coming back). */
+    private var shownState: XboxPad.State? = null
     private val tick = object : Runnable {
         override fun run() {
-            if (!isFinishing) build()
+            // Rebuilt only when something changed, so moving around the page isn't disturbed
+            if (!isFinishing && XboxPad.state(this@ControllerActivity) != shownState) build()
             main.postDelayed(this, 3000)
         }
     }
@@ -66,6 +68,7 @@ class ControllerActivity : BaseActivity() {
         list.removeAllViews()
         rows.clear()
         val state = XboxPad.state(this)
+        shownState = state
         val name = XboxPad.deviceName(this) ?: getString(R.string.controller_adapter)
         row(getString(R.string.controller_title), when (state) {
             XboxPad.State.NONE -> getString(R.string.controller_none)

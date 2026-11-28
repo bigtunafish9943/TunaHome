@@ -80,7 +80,7 @@ class TwoUpMoveActivity : Activity() {
     private fun change(dx: Int, dy: Int) {
         val next = Rect(bounds)
         if (resizing) {
-            // Wider and taller to the right and down, keeping the picture's shape when only one changes
+            // Right and down make it wider and taller, left and up narrower and shorter (never under an eighth of the screen)
             next.right = (next.right + dx).coerceIn(next.left + screen.width() / 8, screen.right)
             next.bottom = (next.bottom + dy).coerceIn(next.top + screen.height() / 8, screen.bottom)
         } else {
