@@ -13,6 +13,7 @@ import android.util.Log
 import android.view.WindowManager
 import android.widget.Toast
 import org.lsposed.hiddenapibypass.HiddenApiBypass
+import kotlin.concurrent.thread
 
 /**
  * Two at once: two of the TV's own apps on screen together, each in a window of its own, side by
@@ -46,6 +47,8 @@ object TwoUp {
     private const val FOCUS = "two_up_focus"
     private const val FIT = "two_up_fit"
     private const val DENSITY_SET = "two_up_density_set"
+    /** When the TV last started, as of Two at once starting: a restart since means it's over. */
+    private const val ACTIVE_BOOT = "two_up_active_boot"
 
     /** The first app big and the second small beside it, both the same size, or where they were put. */
     const val BIG_AND_SMALL = 0
@@ -245,7 +248,7 @@ object TwoUp {
         }
         // The last one placed gets the remote (the first, or in a corner the corner one)
         placed.lastOrNull()?.let { TvControl.front(context, it) }
-        Prefs.of(context).edit().putBoolean(ACTIVE, true).apply()
+        Prefs.of(context).edit().putBoolean(ACTIVE, true).putLong(ACTIVE_BOOT, bootMinute()).apply()
         applySound(context)
         return true
     }
@@ -382,12 +385,28 @@ object TwoUp {
 
     /** At start-up: an app muted for Two at once that is no longer on gets its sound back. */
     fun tidyUp(context: Context) {
+        // The TV restarted while it was on: the windows are gone, but the size and the muting
+        // stay until put back
+        val p = Prefs.of(context)
+        if (active(context) && Math.abs(p.getLong(ACTIVE_BOOT, 0) - bootMinute()) > 1) {
+            p.edit().putBoolean(ACTIVE, false).apply()
+        }
         if (active(context)) return
         val app = context.applicationContext
-        worker.execute {
-            if (TvShell.state(app) == TvShell.State.READY) {
-                unmuteAll(app)
-                resetSize(app)
+        val p2 = Prefs.of(app)
+        val muted = p2.getStringSet(MUTED, emptySet())?.isNotEmpty() == true
+        if (!muted && !p2.getBoolean(DENSITY_SET, false)) return
+        // Just after the TV starts its debugging connection may not answer yet: a couple of minutes' tries
+        thread(name = "TunaHome two at once tidy") {
+            repeat(12) {
+                if (TvShell.state(app) == TvShell.State.READY) {
+                    worker.execute {
+                        unmuteAll(app)
+                        resetSize(app)
+                    }
+                    return@thread
+                }
+                Thread.sleep(10_000)
             }
         }
     }
