@@ -1288,6 +1288,7 @@
     <string name="site_corner_failed">The PC couldn\'t open %1$s. Is it on, with TunaStream running?</string>
     <string name="site_corner_opening">Opening %1$s on the PC: it shows in the corner in a few seconds.</string>
     <string name="site_corner_no_webview">The corner can\'t show: this TV\'s Android System WebView is missing or updating.</string>
+    <string name="corner_summary">A website from your PC, or a PC game, in a small window over everything else</string>
     <string name="corner_title">In the corner</string>
     <string name="corner_sound">Game corner: sound on or off</string>
     <string name="corner_full">Game corner: full screen</string>
