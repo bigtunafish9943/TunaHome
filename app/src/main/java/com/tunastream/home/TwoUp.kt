@@ -579,15 +579,30 @@ object TwoUp {
             return true
         }
         val set = windowed(context)
-        if (pkg !in set || !ready(context)) return false
+        if (pkg !in set) return false
+        // Off the list either way: it's dealt with here, or said once, never at every opening
+        set.remove(pkg)
+        setWindowed(app, set)
+        if (controlled(app)) {
+            // TunaHome can see for itself: if it really is still in a window it goes full screen,
+            // and otherwise it's opened the ordinary way, with nothing said
+            worker.execute {
+                val task = TvControl.taskOf(app, pkg)
+                if (task != null && task.mode == TvControl.WINDOW) {
+                    TvControl.setMode(app, task.id, TvControl.FULL_SCREEN)
+                    TvControl.front(app, task.id)
+                } else {
+                    main.post { openNormally(app, pkg) }
+                }
+            }
+            return true
+        }
+        if (!ready(context)) return false
         if (onlyOneCopy(app, pkg)) {
             Toast.makeText(app, app.getString(R.string.two_up_stuck, label(app, pkg)), Toast.LENGTH_LONG).show()
             return false
         }
-        if (!launch(app, pkg, MODE_FULLSCREEN, null, newTask = true)) return false
-        set.remove(pkg)
-        setWindowed(app, set)
-        return true
+        return launch(app, pkg, MODE_FULLSCREEN, null, newTask = true)
     }
 
     private fun openNormally(context: Context, pkg: String) {
