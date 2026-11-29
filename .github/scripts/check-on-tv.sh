@@ -422,9 +422,33 @@ place_of() { helper tasks | grep -E "^task [0-9]+ $1 " | head -1 | cut -d' ' -f4
 front_of() { helper tasks | grep -E "^task [0-9]+ ($app1|$app2) " | head -1 | cut -d' ' -f3; }
 muted() { adb shell appops get "$1" PLAY_AUDIO | tr -d '\r' | grep -q "PLAY_AUDIO: ignore"; }
 override() { adb shell wm density | tr -d '\r' | grep -oE "Override density: [0-9]+" | grep -oE "[0-9]+"; }
-two() { home two_at_once "$1"; sleep "${2:-6}"; }
+# Straight to the see-through Two at once menu, as the remote's shortcuts do (the home screen
+# would cover both windows, and some apps close when covered)
+two() {
+  local IFS_=$IFS
+  case "$1" in
+    end) adb shell am start -n "$PKG/.TwoUpActivity" --ez two_up_end true > /dev/null ;;
+    *,*) IFS=, read -r a b l <<< "$1"; IFS=$IFS_
+         adb shell am start -n "$PKG/.TwoUpActivity" --es two_up_first "$a" --es two_up_second "$b" --ei two_up_layout "${l:-0}" > /dev/null ;;
+    *) adb shell am start -n "$PKG/.TwoUpActivity" --es two_up_command "$1" > /dev/null ;;
+  esac
+  sleep "${2:-6}"
+}
+# Windows of the two, as Android has them now (finishing tasks left out)
+windows_left() { helper tasks | grep -E "^task [0-9]+ ($app1|$app2) 5 " | head -1; }
 
 if [ -n "${app2:-}" ]; then
+  # Apps that stay open when covered (the TV's own Settings and Play Store close themselves)
+  all_apps=$(adb shell cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER \
+    | tr -d '\r' | grep -oE '[a-zA-Z0-9_.]+/[a-zA-Z0-9_.$]+' | cut -d/ -f1 | grep -v "^$PKG\$" | sort -u)
+  echo "TV apps: $(echo $all_apps)"
+  if echo "$all_apps" | grep -q "^com.google.android.youtube.tv$"; then
+    app1=com.google.android.youtube.tv
+    app2=$(echo "$all_apps" | grep -vE "^(com.google.android.youtube.tv|com.android.tv.settings)$" | head -1)
+    [ -z "$app2" ] && app2=com.android.tv.settings
+  fi
+  pat="$app1|$app2"
+  echo "Scenarios with: $app1 and $app2"
   adb shell settings put secure enabled_accessibility_services "$PKG/$PKG.HomeButtonService"
   adb shell settings put secure accessibility_enabled 1
   adb shell settings put global enable_freeform_support 0
@@ -497,7 +521,7 @@ if [ -n "${app2:-}" ]; then
   # 8. Turn off: every window full screen, the TV's own size, all sound back
   two sound:1 4
   two end 10
-  if tasks | grep -E "$app1|$app2" | grep -q "mode=freeform"; then scen "turn off: all full screen" "a window is left"; else scen "turn off: all full screen" ok; fi
+  if [ -n "$(windows_left)" ]; then scen "turn off: all full screen" "a window is left: $(windows_left)"; else scen "turn off: all full screen" ok; fi
   [ -z "$(override)" ] && scen "turn off: the TV's own size" ok || scen "turn off: the TV's own size" "override $(override)"
   if ! muted "$app1" && ! muted "$app2"; then scen "turn off: sound back" ok; else scen "turn off: sound back" "still muted"; fi
 
@@ -507,7 +531,7 @@ if [ -n "${app2:-}" ]; then
   if [ -n "$third" ]; then
     two "$app1,$app2,1" 14
     adb shell monkey -p "$third" -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null 2>&1; sleep 10
-    if tasks | grep -E "$app1|$app2" | grep -q "mode=freeform"; then scen "another app ($third) ends it" "windows left"; else scen "another app ($third) ends it" ok; fi
+    if [ -n "$(windows_left)" ]; then scen "another app ($third) ends it" "windows left: $(windows_left)"; else scen "another app ($third) ends it" ok; fi
     [ -z "$(override)" ] && scen "another app: the TV's own size" ok || scen "another app: the TV's own size" "override $(override)"
   else
     echo "SCENARIO skipped: another app ends it (no third app on this emulator)"

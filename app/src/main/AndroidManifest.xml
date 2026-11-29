@@ -300,12 +300,13 @@
             android:noHistory="true"
             android:taskAffinity="com.tunastream.home.tvcontrol"
             android:theme="@style/TunaHome.Clear" />
-        <!-- The Two at once menu: see-through, over the windows, its own task -->
+        <!-- The Two at once menu: see-through, over the windows, its own task. Open to other
+             apps (and the automatic checks) for its one-step commands, as the phone remote has -->
         <activity
             android:name=".TwoUpActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
             android:excludeFromRecents="true"
-            android:exported="false"
+            android:exported="true"
             android:noHistory="true"
             android:taskAffinity="com.tunastream.home.twoup"
             android:theme="@style/TunaHome.Clear" />

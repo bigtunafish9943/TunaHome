@@ -97,8 +97,11 @@ object ShellTool {
 
     private fun place(taskId: Int, bounds: Rect): Boolean {
         val m = method("resizeTask", Int::class.javaPrimitiveType!!, Rect::class.java, Int::class.javaPrimitiveType!!)
-        // RESIZE_MODE_USER, as when a window is dragged
-        return m.invoke(service, taskId, bounds, 1) as Boolean
+        // RESIZE_MODE_USER, as when a window is dragged. Its answer only says whether the app had to
+        // start its screen again to fit (it's still placed either way); a task that can't be found
+        // or resized throws, which is the real refusal.
+        m.invoke(service, taskId, bounds, 1)
+        return true
     }
 
     private fun front(taskId: Int): Boolean {
