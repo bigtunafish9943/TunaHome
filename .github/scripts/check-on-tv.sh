@@ -413,6 +413,7 @@ scen() {
     # What was on the screen, and what TunaHome said, to see why
     echo "  tasks now:"; helper tasks | grep "^task" | head -6 | sed 's/^/    /'
     echo "  TunaHome said:"; adb logcat -d -s TunaHome:V | tail -15 | sed 's/^/    /'
+    echo "  Android said:"; adb logcat -d | grep -E "ActivityTaskManager|ActivityManager" | grep -E "$app1|$app2" | grep -vE "START u0|Displayed" | tail -12 | cut -c1-260 | sed 's/^/    /'
     echo "  stopped apps:"; adb logcat -d -b crash | grep -E "Process: |FATAL" | tail -4 | sed 's/^/    /'
   fi
 }

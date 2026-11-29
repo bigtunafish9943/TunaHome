@@ -326,7 +326,9 @@ object TwoUp {
     /** One app where its layout puts it: in its window, or (the big one in a corner layout) full screen. */
     private fun putInPlace(context: Context, task: TvControl.Task, which: Int) {
         if (layout(context) == CORNER && which == 0) {
-            if (task.mode != TvControl.FULL_SCREEN) TvControl.setMode(context, task.id, TvControl.FULL_SCREEN, toFront = false)
+            // To the front, not the back (the back is behind the home screen too); the corner
+            // one is brought over it straight after
+            if (task.mode != TvControl.FULL_SCREEN) TvControl.setMode(context, task.id, TvControl.FULL_SCREEN)
             return
         }
         if (task.mode != TvControl.WINDOW) TvControl.setMode(context, task.id, TvControl.WINDOW)
