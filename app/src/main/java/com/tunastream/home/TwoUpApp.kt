@@ -162,9 +162,22 @@ class TwoUpAppActivity : BaseActivity() {
         main.postDelayed(refresh, 1500)
     }
 
+    /**
+     * While Two at once is on, the screen is see-through but for its list, so both apps stay on
+     * screen (an app that's covered pauses, and some close) and each change shows as it's made;
+     * otherwise it's a whole screen, with the layout drawn on the right.
+     */
+    private fun seeThrough(on: Boolean) {
+        val deep = TypedValue().also { theme.resolveAttribute(R.attr.tsDeep, it, true) }.data
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(if (on) android.graphics.Color.TRANSPARENT else deep))
+        findViewById<View>(R.id.twoUpPanel).setBackgroundColor(if (on) (deep and 0x00FFFFFF) or 0xF0000000.toInt() else android.graphics.Color.TRANSPARENT)
+        preview.visibility = if (on) View.GONE else View.VISIBLE
+    }
+
     private fun build() {
         list.removeAllViews()
         rows.clear()
+        seeThrough(TwoUp.active(this))
         val first = TwoUp.first(this)
         val second = TwoUp.second(this)
         val a = first?.let { TwoUp.label(this, it) }

@@ -240,7 +240,8 @@
             android:icon="@drawable/two_up_icon"
             android:label="@string/two_up_title"
             android:screenOrientation="landscape"
-            android:taskAffinity="com.tunastream.home.twoupapp">
+            android:taskAffinity="com.tunastream.home.twoupapp"
+            android:theme="@style/TunaHome.Clear">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
