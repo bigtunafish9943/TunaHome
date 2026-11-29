@@ -537,7 +537,8 @@ if [ -n "${app2:-}" ]; then
     echo "SCENARIO skipped: another app ends it (no third app on this emulator)"
   fi
 
-  # 10. A saved pair's card starts the pair; Turn off after
+  # 10. One big and one small (the third app closed first, so it can't come back to the front)
+  [ -n "$third" ] && clear_tasks "$third"
   two "$app1,$app2,0" 14
   p1=$(place_of "$app1")
   [ "${p1%% *}" = 5 ] && scen "one big, one small" ok || scen "one big, one small" "$p1"

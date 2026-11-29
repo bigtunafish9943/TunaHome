@@ -212,7 +212,8 @@ object TwoUp {
         val pm = context.packageManager
         val intent = (pm.getLeanbackLaunchIntentForPackage(pkg) ?: pm.getLaunchIntentForPackage(pkg)) ?: return null
         try {
-            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            // The Home button service may open apps while TunaHome isn't in front
+            (HomeButtonService.running ?: context).startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {
             return null
         }
@@ -336,12 +337,15 @@ object TwoUp {
     private fun applyPlaces(context: Context) {
         applyFit(context)
         val tasks = TvControl.tasks(context) ?: return
+        var corner: TvControl.Task? = null
         for ((which, pkg) in listOf(0 to first(context), 1 to second(context))) {
-            val task = tasks.firstOrNull { it.pkg == pkg } ?: continue
+            // One that has closed (or stopped) since is opened again in its place
+            val task = tasks.firstOrNull { it.pkg == pkg } ?: pkg?.let { openAndFind(context, it) } ?: continue
             putInPlace(context, task, which)
+            if (which == 1) corner = task
         }
         // In a corner: the corner one on top
-        if (layout(context) == CORNER) tasks.firstOrNull { it.pkg == second(context) }?.let { TvControl.front(context, it.id) }
+        if (layout(context) == CORNER) corner?.let { TvControl.front(context, it.id) }
     }
 
     private fun applySound(context: Context) {
@@ -724,12 +728,11 @@ object TwoUp {
                 val ta = tasks.firstOrNull { it.pkg == a }
                 val tb = tasks.firstOrNull { it.pkg == b }
                 val now = tasks.firstOrNull { it.pkg == a || it.pkg == b }
-                val target = when {
-                    ta == null -> tb
-                    tb == null -> ta
-                    now?.pkg == a -> tb
-                    else -> ta
-                } ?: return@execute
+                // The other one; if it has closed (or stopped) since, it's opened again in its window
+                val wantSecond = now?.pkg == a || ta == null && tb == null
+                val target = (if (wantSecond) tb else ta)
+                    ?: openAndFind(app, if (wantSecond) b else a)?.also { putInPlace(app, it, if (wantSecond) 1 else 0) }
+                    ?: return@execute
                 Log.i(TAG, "Two at once: the remote from ${now?.pkg} to ${target.pkg}")
                 TvControl.front(app, target.id)
                 val bounds = if (target.mode == TvControl.WINDOW) target.bounds else screen(app)
