@@ -406,7 +406,15 @@ ui_all() {
 }
 scenarios_failed=0
 scen() {
-  if [ "$2" = ok ]; then echo "SCENARIO ok:     $1"; else echo "SCENARIO FAILED: $1: $2"; scenarios_failed=1; fi
+  if [ "$2" = ok ]; then
+    echo "SCENARIO ok:     $1"
+  else
+    echo "SCENARIO FAILED: $1: $2"; scenarios_failed=1
+    # What was on the screen, and what TunaHome said, to see why
+    echo "  tasks now:"; helper tasks | grep "^task" | head -6 | sed 's/^/    /'
+    echo "  TunaHome said:"; adb logcat -d -s TunaHome:V | tail -15 | sed 's/^/    /'
+    echo "  stopped apps:"; adb logcat -d -b crash | grep -E "Process: |FATAL" | tail -4 | sed 's/^/    /'
+  fi
 }
 # A task's mode and place from the helper: "<mode> <l> <t> <r> <b>"
 place_of() { helper tasks | grep -E "^task [0-9]+ $1 " | head -1 | cut -d' ' -f4-8; }
@@ -421,6 +429,7 @@ if [ -n "${app2:-}" ]; then
   adb shell settings put secure accessibility_enabled 1
   adb shell settings put global enable_freeform_support 0
   adb shell settings put global force_resizable_activities 0
+  adb logcat -c || true
   adb shell "CLASSPATH=$apk nohup app_process /system/bin com.tunastream.home.ShellTool test-adbd 5555 > /data/local/tmp/test-adbd.log 2>&1 &"
   sleep 4
   echo "Stand-in: $(adb shell cat /data/local/tmp/test-adbd.log | tr -d '\r' | head -2)"

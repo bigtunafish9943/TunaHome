@@ -730,6 +730,7 @@ object TwoUp {
                     now?.pkg == a -> tb
                     else -> ta
                 } ?: return@execute
+                Log.i(TAG, "Two at once: the remote from ${now?.pkg} to ${target.pkg}")
                 TvControl.front(app, target.id)
                 val bounds = if (target.mode == TvControl.WINDOW) target.bounds else screen(app)
                 main.post { TwoUpHighlight.show(app, bounds, label(app, target.pkg)) }
