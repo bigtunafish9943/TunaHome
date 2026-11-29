@@ -492,8 +492,11 @@ if [ -n "${app2:-}" ]; then
   if ! muted "$app1" && ! muted "$app2"; then scen "sound from both" ok; else scen "sound from both" "still muted"; fi
 
   # 4. Swapping the remote, from the menu and with Back held on a remote (a stand-in remote button)
-  before=$(front_of); two switch 5; after=$(front_of)
-  [ -n "$before" ] && [ "$before" != "$after" ] && scen "swap the remote" ok || scen "swap the remote" "$before then $after"
+  # Judged by what TunaHome says it did (from one app to the other) and whether that one is then in front
+  sleep 3; two switch 6; after=$(front_of)
+  said=$(adb logcat -d -s TunaHome:I | grep -oE "the remote from [a-z0-9.]+ to [a-z0-9.]+" | tail -1)
+  from=$(echo "$said" | awk '{print $4}'); to=$(echo "$said" | awk '{print $6}')
+  [ -n "$to" ] && [ "$from" != "$to" ] && [ "$after" = "$to" ] && scen "swap the remote" ok || scen "swap the remote" "said '$said', in front after: $after"
   {
     echo '{"id":"7","command":"register","name":"Remote for the check","vid":"0x18d1","pid":"0x7777","bus":"usb","descriptor":["0x05","0x0c","0x09","0x01","0xa1","0x01","0x0a","0x24","0x02","0x15","0x00","0x25","0x01","0x75","0x01","0x95","0x01","0x81","0x02","0x75","0x07","0x95","0x01","0x81","0x03","0xc0"]}'
     echo '{"id":"7","command":"delay","duration":"3000"}'
