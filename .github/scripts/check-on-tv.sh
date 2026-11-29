@@ -541,6 +541,12 @@ if [ -n "${app2:-}" ]; then
   two "$app1,$app2,0" 14
   p1=$(place_of "$app1")
   [ "${p1%% *}" = 5 ] && scen "one big, one small" ok || scen "one big, one small" "$p1"
+  # The Two at once app opened while it's on leaves both windows on screen (see-through)
+  adb shell am start -n "$PKG/.TwoUpAppActivity" > /dev/null; sleep 6
+  shot 32-scenario-app-over-windows 1
+  v1=$(place_of "$app1"); v2=$(place_of "$app2")
+  [ "${v1%% *}" = 5 ] && [ "${v2%% *}" = 5 ] && scen "the Two at once app over both windows" ok || scen "the Two at once app over both windows" "$v1 / $v2"
+  key KEYCODE_BACK
   two end 10
 
   # 11. The self-test, on the Controller page
