@@ -20,7 +20,9 @@ import kotlin.concurrent.thread
 object TwoUpApp {
     /** What its card on the home screen opens (the Two at once app's own link). */
     const val ADDRESS = "tunahome://two-at-once"
-    private const val CARD_ADDED = "two_up_card_added"
+    private const val CARD_ADDED_2 = "two_up_card_added_2"
+    /** Its tile among TunaHome's apps. */
+    const val KEY = "tunahome:two-at-once"
     private const val PAIRS = "two_up_pairs"
 
     /** Two apps and how they sit, saved under a name, with a card of their own that starts them. */
@@ -92,11 +94,15 @@ object TwoUpApp {
      */
     fun addCardOnce(home: HomeActivity) {
         val prefs = Prefs.of(home)
-        if (prefs.getBoolean(CARD_ADDED, false)) return
-        prefs.edit().putBoolean(CARD_ADDED, true).apply()
-        if (Links.all(home).any { it.address == ADDRESS }) return
-        val key = Links.add(home, home.getString(R.string.two_up_title), ADDRESS)
-        Prefs.setFavourites(home, Prefs.favourites(home).apply { add(key) })
+        if (prefs.getBoolean(CARD_ADDED_2, false)) return
+        prefs.edit().putBoolean(CARD_ADDED_2, true).apply()
+        // Two at once is among the apps by itself; here it goes to the front of Favourites,
+        // unless it (or its older card) is there already
+        val favourites = Prefs.favourites(home)
+        val older = Links.all(home).filter { it.address == ADDRESS }.map { Links.PREFIX + it.id }
+        if (KEY in favourites || older.any { it in favourites }) return
+        favourites.add(0, older.firstOrNull() ?: KEY)
+        Prefs.setFavourites(home, favourites)
         Apps.forget()
         home.reload()
     }

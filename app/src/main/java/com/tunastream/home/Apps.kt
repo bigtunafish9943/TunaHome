@@ -247,6 +247,25 @@ object Apps {
         } catch (e: Exception) {
             // Left out
         }
+        // TunaHome's own Two at once app, among the apps like any other (unless its card is there already)
+        try {
+            if (Links.all(context).none { it.address == TwoUpApp.ADDRESS }) {
+                val banner = context.getDrawable(R.drawable.two_up_banner)
+                found[TwoUpApp.KEY] = AppEntry(
+                    pkg = TwoUpApp.KEY,
+                    label = names[TwoUpApp.KEY] ?: context.getString(R.string.two_up_title),
+                    launch = Intent(context, TwoUpAppActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    banner = banner,
+                    icon = context.getDrawable(R.drawable.two_up_icon),
+                    tv = true,
+                    own = null,
+                    appPkg = TwoUpApp.KEY,
+                    colour = IconShape.mainColour(banner),
+                )
+            }
+        } catch (e: Exception) {
+            // Left out
+        }
         return found.values.sortedBy { it.label.lowercase() }.also {
             cached = it
             cachedStamp = stampAtStart
