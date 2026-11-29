@@ -409,11 +409,12 @@ scenarios_skipped=0
 scen() {
   if [ "$2" = ok ]; then
     echo "SCENARIO ok:     $1"
-  elif [ -n "${app1:-}" ] && { [ -z "$(place_of "$app1")" ] || [ -z "$(place_of "$app2")" ]; } && [ "${3:-}" != strict ]; then
+  elif [ -n "${app1:-}" ] && [ "${3:-}" != strict ] && { [ -z "$(place_of "$app1")" ] || [ -z "$(place_of "$app2")" ] \
+      || adb logcat -d | grep -E "Force stopping ($app1|$app2) .*(pkg removed|start failure)|Force finishing activity ($app1|$app2)|Process ($app1|$app2) .*has died" | grep -q .; }; then
     # One of the emulator's own apps closed itself or stopped (they do, in windows): nothing of
     # TunaHome's to judge. Counted, and said, never passed off as ok.
-    echo "SCENARIO skipped: $1 (an app closed itself: $2)"; scenarios_skipped=$((scenarios_skipped + 1))
-    adb logcat -d | grep -E "Force finishing|has died" | grep -E "$app1|$app2" | tail -2 | cut -c1-200 | sed 's/^/    /'
+    echo "SCENARIO skipped: $1 (an app closed itself, stopped, or was being updated: $2)"; scenarios_skipped=$((scenarios_skipped + 1))
+    adb logcat -d | grep -E "Force finishing|has died|Force stopping" | grep -E "$app1|$app2" | tail -2 | cut -c1-200 | sed 's/^/    /'
   else
     echo "SCENARIO FAILED: $1: $2"; scenarios_failed=1
     # What was on the screen, and what TunaHome said, to see why
