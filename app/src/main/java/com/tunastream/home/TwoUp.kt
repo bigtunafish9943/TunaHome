@@ -255,6 +255,8 @@ object TwoUp {
         }
         // The last one placed gets the remote (the first, or in a corner the corner one)
         placed.lastOrNull()?.let { TvControl.front(context, it) }
+        settle(context)
+        if (!corner) placed.lastOrNull()?.let { TvControl.front(context, it) }
         Prefs.of(context).edit().putBoolean(ACTIVE, true).putLong(ACTIVE_BOOT, bootMinute()).apply()
         applySound(context)
         return true
@@ -335,6 +337,31 @@ object TwoUp {
         TvControl.place(context, task.id, boundsOf(context, which))
     }
 
+    /**
+     * Looks again a moment after windows were placed, and puts right any that isn't where it
+     * should be: Android can drop a move made while another app is still changing over.
+     */
+    private fun settle(context: Context) {
+        for (attempt in 0..2) {
+            Thread.sleep(600)
+            val tasks = TvControl.tasks(context) ?: return
+            var moved = false
+            for ((which, pkg) in listOf(0 to first(context), 1 to second(context))) {
+                val task = tasks.firstOrNull { it.pkg == pkg } ?: continue
+                val full = layout(context) == CORNER && which == 0
+                val right = if (full) task.mode == TvControl.FULL_SCREEN
+                else task.mode == TvControl.WINDOW && task.bounds == boundsOf(context, which)
+                if (!right) {
+                    Log.i(TAG, "Two at once: $pkg wasn't in its place yet; placing it again")
+                    putInPlace(context, task, which)
+                    moved = true
+                }
+            }
+            if (!moved) return
+            if (layout(context) == CORNER) TvControl.tasks(context)?.firstOrNull { it.pkg == second(context) }?.let { TvControl.front(context, it.id) }
+        }
+    }
+
     /** Puts both windows where the layout says (or where they were put). */
     private fun applyPlaces(context: Context) {
         applyFit(context)
@@ -348,6 +375,7 @@ object TwoUp {
         }
         // In a corner: the corner one on top
         if (layout(context) == CORNER) corner?.let { TvControl.front(context, it.id) }
+        settle(context)
     }
 
     private fun applySound(context: Context) {
