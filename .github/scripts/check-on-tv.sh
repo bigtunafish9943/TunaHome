@@ -434,6 +434,8 @@ override() { adb shell wm density | tr -d '\r' | grep -oE "Override density: [0-
 # would cover both windows, and some apps close when covered)
 two() {
   local IFS_=$IFS
+  # Each step judged by what happened during it (an app stopped earlier doesn't excuse a later step)
+  adb logcat -c || true
   case "$1" in
     end) adb shell am start -n "$PKG/.TwoUpActivity" --ez two_up_end true > /dev/null ;;
     *,*) IFS=, read -r a b l <<< "$1"; IFS=$IFS_
