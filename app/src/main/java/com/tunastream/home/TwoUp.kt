@@ -78,6 +78,8 @@ object TwoUp {
     const val SOUND_BOTH = 0
     const val SOUND_FIRST = 1
     const val SOUND_SECOND = 2
+    /** Sound from whichever has the remote (the default): it moves when the remote does. */
+    const val SOUND_FOLLOW = 3
 
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -95,7 +97,16 @@ object TwoUp {
     fun first(context: Context): String? = Prefs.of(context).getString(FIRST, null)
     fun second(context: Context): String? = Prefs.of(context).getString(SECOND, null)
     fun layout(context: Context): Int = Prefs.of(context).getInt(LAYOUT, BIG_AND_SMALL)
-    fun sound(context: Context): Int = Prefs.of(context).getInt(SOUND, SOUND_BOTH)
+    fun sound(context: Context): Int = Prefs.of(context).getInt(SOUND, SOUND_FOLLOW)
+
+    /** Which of the two has the remote (0 the first, 1 the second), as far as TunaHome knows. */
+    fun remoteAt(context: Context): Int = Prefs.of(context).getInt(FOCUS, 0)
+
+    /** The sound choice as it works out now: both, the first only, or the second only. */
+    fun soundNow(context: Context): Int = when (val chosen = sound(context)) {
+        SOUND_FOLLOW -> if (remoteAt(context) == 0) SOUND_FIRST else SOUND_SECOND
+        else -> chosen
+    }
     fun active(context: Context): Boolean = Prefs.of(context).getBoolean(ACTIVE, false)
 
     /**
@@ -257,7 +268,8 @@ object TwoUp {
         placed.lastOrNull()?.let { TvControl.front(context, it) }
         settle(context)
         if (!corner) placed.lastOrNull()?.let { TvControl.front(context, it) }
-        Prefs.of(context).edit().putBoolean(ACTIVE, true).putLong(ACTIVE_BOOT, bootMinute()).apply()
+        Prefs.of(context).edit().putBoolean(ACTIVE, true).putLong(ACTIVE_BOOT, bootMinute())
+            .putInt(FOCUS, if (corner) 1 else 0).apply()
         applySound(context)
         return true
     }
@@ -381,7 +393,7 @@ object TwoUp {
     private fun applySound(context: Context) {
         val a = first(context) ?: return
         val b = second(context) ?: return
-        val sound = sound(context)
+        val sound = soundNow(context)
         val muted = HashSet<String>()
         TvControl.setSound(context, a, sound != SOUND_SECOND)
         if (sound == SOUND_SECOND) muted.add(a)
@@ -474,12 +486,17 @@ object TwoUp {
         val sound = when (sound(context)) {
             SOUND_FIRST -> SOUND_SECOND
             SOUND_SECOND -> SOUND_FIRST
-            else -> SOUND_BOTH
+            else -> sound(context)
         }
         p.edit().putString(FIRST, b).putString(SECOND, a).putString(OWN + 0, ownB).putString(OWN + 1, ownA)
-            .putInt(SOUND, sound).apply()
+            .putInt(SOUND, sound).putInt(FOCUS, 1 - remoteAt(context)).apply()
         val app = context.applicationContext
-        worker.execute { if (active(app)) applyPlaces(app) }
+        worker.execute {
+            if (active(app)) {
+                applyPlaces(app)
+                applySound(app)
+            }
+        }
     }
 
     /**
@@ -531,13 +548,14 @@ object TwoUp {
 
     /** Both, the first only, the second only, and round again. */
     fun nextSound(context: Context) {
-        val next = (sound(context) + 1) % 3
+        val next = if (sound(context) == SOUND_FOLLOW) SOUND_BOTH else if (sound(context) == SOUND_SECOND) SOUND_FOLLOW else sound(context) + 1
         setSound(context, next)
         val a = label(context, first(context))
         val b = label(context, second(context))
         say(context, context.getString(R.string.two_up_sound, when (next) {
             SOUND_FIRST -> context.getString(R.string.two_up_sound_only, a)
             SOUND_SECOND -> context.getString(R.string.two_up_sound_only, b)
+            SOUND_FOLLOW -> context.getString(R.string.two_up_sound_follow)
             else -> context.getString(R.string.two_up_sound_both)
         }))
     }
@@ -746,10 +764,12 @@ object TwoUp {
     fun focus(context: Context, which: Int) {
         val app = context.applicationContext
         val pkg = (if (which == 0) first(app) else second(app)) ?: return
+        Prefs.of(app).edit().putInt(FOCUS, which).apply()
         worker.execute {
             val task = if (controlled(app) || checkControl(app)) TvControl.taskOf(app, pkg) else null
             if (task != null) {
                 TvControl.front(app, task.id)
+                if (sound(app) == SOUND_FOLLOW && active(app)) applySound(app)
             } else {
                 // The window that's already there comes to the front
                 val (big, small) = bounds(app, if (layout(app) == HALVES) HALVES else BIG_AND_SMALL)
@@ -780,6 +800,8 @@ object TwoUp {
                     ?: return@execute
                 Log.i(TAG, "Two at once: the remote from ${now?.pkg} to ${target.pkg}")
                 TvControl.front(app, target.id)
+                Prefs.of(app).edit().putInt(FOCUS, if (target.pkg == a) 0 else 1).apply()
+                if (sound(app) == SOUND_FOLLOW) applySound(app)
                 val bounds = if (target.mode == TvControl.WINDOW) target.bounds else screen(app)
                 main.post { TwoUpHighlight.show(app, bounds, label(app, target.pkg)) }
             } else {
@@ -856,7 +878,7 @@ class TwoUpActivity : Activity() {
             when (p[0]) {
                 "switch" -> TwoUp.switchRemote(this)
                 "swap" -> TwoUp.swap(this)
-                "sound" -> p.getOrNull(1)?.toIntOrNull()?.let { TwoUp.setSound(this, it.coerceIn(0, 2)) }
+                "sound" -> p.getOrNull(1)?.toIntOrNull()?.let { TwoUp.setSound(this, it.coerceIn(0, 3)) }
                 "layout" -> p.getOrNull(1)?.toIntOrNull()?.let { if (it == TwoUp.CORNER) TwoUp.setCorner(this) else TwoUp.setLayout(this, it.coerceIn(0, 2)) }
                 "corner" -> TwoUp.setCorner(this, place = p.getOrNull(1)?.toIntOrNull() ?: 0, size = p.getOrNull(2)?.toIntOrNull() ?: 1)
                 "fit" -> TwoUp.setFit(this, p.getOrNull(1) == "1")
@@ -919,8 +941,8 @@ class TwoUpActivity : Activity() {
             actions.add { TwoUp.focus(this, 1) }
             if (controlled) {
                 val sounds = arrayOf(getString(R.string.two_up_sound_both), getString(R.string.two_up_sound_only, a),
-                    getString(R.string.two_up_sound_only, b))
-                labels.add(getString(R.string.two_up_sound, sounds[TwoUp.sound(this).coerceIn(0, 2)]))
+                    getString(R.string.two_up_sound_only, b), getString(R.string.two_up_sound_follow))
+                labels.add(getString(R.string.two_up_sound, sounds[TwoUp.sound(this).coerceIn(0, 3)]))
                 actions.add {
                     staying = true
                     pickOne(getString(R.string.two_up_sound_title), sounds, TwoUp.sound(this)) { TwoUp.setSound(this, it) }

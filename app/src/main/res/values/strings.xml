@@ -1261,6 +1261,8 @@
     <string name="two_up_sound">Sound: %1$s</string>
     <string name="two_up_sound_title">Sound from</string>
     <string name="two_up_sound_both">both</string>
+    <string name="two_up_sound_follow">the one with the remote</string>
+    <string name="two_up_sound_short">Two at once: next sound choice</string>
     <string name="two_up_sound_only">%1$s only</string>
     <string name="two_up_layout">Layout: %1$s</string>
     <string name="two_up_own">Where I put them</string>

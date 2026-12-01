@@ -508,6 +508,13 @@ if [ -n "${app2:-}" ]; then
   held=$(front_of)
   [ -n "$after" ] && [ "$held" != "$after" ] && scen "holding Back swaps the remote" ok || scen "holding Back swaps the remote" "$after then $held"
 
+  # 4b. Sound follows the remote: after a swap, only the one that got the remote has sound
+  two sound:3 5; two switch 6
+  to=$(adb logcat -d -s TunaHome:I | grep -oE "the remote from [a-z0-9.]+ to [a-z0-9.]+" | tail -1 | awk '{print $6}')
+  other=$app1; [ "$to" = "$app1" ] && other=$app2
+  if [ -n "$to" ] && ! muted "$to" && muted "$other"; then scen "sound follows the remote" ok; else scen "sound follows the remote" "remote to '$to'; muted: $(muted "$app1" && echo first) $(muted "$app2" && echo second)"; fi
+  two sound:0 4
+
   # 5. In a corner: the first full screen, the second in the top right (medium), then bottom right (small)
   two layout:3 8
   p1=$(place_of "$app1"); p2=$(place_of "$app2")

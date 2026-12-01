@@ -226,11 +226,11 @@ class TwoUpAppActivity : BaseActivity() {
         if (a != null && b != null) {
             heading(R.string.two_up_app_sound_layout)
             val sounds = arrayOf(getString(R.string.two_up_sound_both), getString(R.string.two_up_sound_only, a),
-                getString(R.string.two_up_sound_only, b))
+                getString(R.string.two_up_sound_only, b), getString(R.string.two_up_sound_follow))
             val layouts = arrayOf(getString(R.string.two_up_big_small), getString(R.string.two_up_halves), getString(R.string.two_up_own),
                 getString(R.string.two_up_corner))
             if (controlled) {
-                row(getString(R.string.two_up_sound_title), sounds[TwoUp.sound(this).coerceIn(0, 2)]) {
+                row(getString(R.string.two_up_sound_title), sounds[TwoUp.sound(this).coerceIn(0, 3)]) {
                     chooseOne(getString(R.string.two_up_sound_title), sounds.toList(), TwoUp.sound(this)) {
                         TwoUp.setSound(this, it)
                         build()
@@ -437,7 +437,7 @@ class TwoUpPreview @JvmOverloads constructor(context: Context, attrs: AttributeS
         labelB = b
         first = TwoUp.boundsOf(context, 0)
         second = TwoUp.boundsOf(context, 1)
-        val sound = TwoUp.sound(context)
+        val sound = TwoUp.soundNow(context)
         soundA = sound != TwoUp.SOUND_SECOND
         soundB = sound != TwoUp.SOUND_FIRST
         this.on = on
