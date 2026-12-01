@@ -528,13 +528,16 @@ if [ -n "${app2:-}" ]; then
   [ "$(front_of)" = "$app2" ] && scen "corner: the corner one on top" ok || scen "corner: the corner one on top" "$(front_of)"
   # The remote to the big one: the corner one stays in sight on top, and the remote is the big one's
   focus_on() { adb shell dumpsys window | tr -d '\r' | grep -E "mCurrentFocus=" | head -1; }
+  # Which of the two is drawn on top (Android lists windows top first; the task list is by use, not by order on screen)
+  top_window() { adb shell dumpsys window windows | tr -d '\r' | grep -oE "Window #[0-9]+ Window\{[0-9a-f]+ u0 [a-zA-Z0-9_.]+" | grep -E " ($app1|$app2)\$" | head -1 | awk '{print $NF}'; }
   two switch 6
   echo "  focus: $(focus_on)"; adb logcat -d -s TunaHome:I | grep -E "kept in sight|keep:" | tail -2 | sed 's/^/  /'
-  top=$(front_of); f=$(focus_on)
+  top=$(top_window); f=$(focus_on)
+  shot 31b-scenario-corner-remote-on-big 1
   [ "$top" = "$app2" ] && echo "$f" | grep -q "$app1" && scen "corner: remote to the big one, the corner one still in sight" ok \
     || scen "corner: remote to the big one, the corner one still in sight" "on top: $top; $f"
   two switch 6
-  top=$(front_of); f=$(focus_on)
+  top=$(top_window); f=$(focus_on)
   [ "$top" = "$app2" ] && echo "$f" | grep -q "$app2" && scen "corner: remote back to the corner one" ok \
     || scen "corner: remote back to the corner one" "on top: $top; $f"
   two corner:2:0 6
