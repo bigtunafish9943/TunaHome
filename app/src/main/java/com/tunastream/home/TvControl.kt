@@ -107,6 +107,16 @@ object TvControl {
 
     fun front(context: Context, taskId: Int) = done(ask(context, "front $taskId"))
 
+    /** [top] stays on top where it can be seen while [focus], under it, gets the remote. */
+    fun keepOnTop(context: Context, top: Int, focus: Int): Boolean {
+        val answer = ask(context, "keep $top $focus")
+        answer?.dropLast(1)?.forEach { Log.i(TAG, "TV control: keep: $it") }
+        return done(answer)
+    }
+
+    /** Whether a window may take the remote (one kept on top by [keepOnTop] may not, until this). */
+    fun focusable(context: Context, taskId: Int, on: Boolean) = done(ask(context, "focusable $taskId ${if (on) 1 else 0}"))
+
     /** An app's sound on or off (Android mutes everything it plays while off). Kept until changed. */
     fun setSound(context: Context, pkg: String, on: Boolean): Boolean {
         val mode = if (on) "allow" else "ignore"

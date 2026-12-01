@@ -371,6 +371,7 @@ object PhoneRemote {
                         "two_up_swap" -> TwoUp.swap(service)
                         "two_up_layout" -> TwoUp.nextLayout(service)
                         "two_up_sound" -> TwoUp.nextSound(service)
+                        "two_up_sound_swap" -> TwoUp.swapSound(service)
                         "two_up_corner" -> TwoUp.nextCorner(service)
                         "two_up_first" -> TwoUp.focus(service, 0)
                         "two_up_second" -> TwoUp.focus(service, 1)

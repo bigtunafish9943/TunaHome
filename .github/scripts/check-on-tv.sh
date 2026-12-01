@@ -513,6 +513,11 @@ if [ -n "${app2:-}" ]; then
   to=$(adb logcat -d -s TunaHome:I | grep -oE "the remote from [a-z0-9.]+ to [a-z0-9.]+" | tail -1 | awk '{print $6}')
   other=$app1; [ "$to" = "$app1" ] && other=$app2
   if [ -n "$to" ] && ! muted "$to" && muted "$other"; then scen "sound follows the remote" ok; else scen "sound follows the remote" "remote to '$to'; muted: $(muted "$app1" && echo first) $(muted "$app2" && echo second)"; fi
+  # 4c. Swap the sound: it moves to the one that hadn't got it, and stays there
+  two soundswap 5
+  if muted "$to" && ! muted "$other"; then scen "swap the sound" ok; else scen "swap the sound" "muted: $(muted "$app1" && echo first) $(muted "$app2" && echo second)"; fi
+  two soundswap 5
+  if ! muted "$to" && muted "$other"; then scen "swap the sound back" ok; else scen "swap the sound back" "muted: $(muted "$app1" && echo first) $(muted "$app2" && echo second)"; fi
   two sound:0 4
 
   # 5. In a corner: the first full screen, the second in the top right (medium), then bottom right (small)
@@ -521,6 +526,17 @@ if [ -n "${app2:-}" ]; then
   [ "${p1%% *}" = 1 ] && scen "corner: the big one full screen" ok || scen "corner: the big one full screen" "$p1"
   [ "$p2" = "5 1239 48 1872 404" ] && scen "corner: top right, medium" ok || scen "corner: top right, medium" "$p2"
   [ "$(front_of)" = "$app2" ] && scen "corner: the corner one on top" ok || scen "corner: the corner one on top" "$(front_of)"
+  # The remote to the big one: the corner one stays in sight on top, and the remote is the big one's
+  focus_on() { adb shell dumpsys window | tr -d '\r' | grep -E "mCurrentFocus=" | head -1; }
+  two switch 6
+  echo "  focus: $(focus_on)"; adb logcat -d -s TunaHome:I | grep -E "kept in sight|keep:" | tail -2 | sed 's/^/  /'
+  top=$(front_of); f=$(focus_on)
+  [ "$top" = "$app2" ] && echo "$f" | grep -q "$app1" && scen "corner: remote to the big one, the corner one still in sight" ok \
+    || scen "corner: remote to the big one, the corner one still in sight" "on top: $top; $f"
+  two switch 6
+  top=$(front_of); f=$(focus_on)
+  [ "$top" = "$app2" ] && echo "$f" | grep -q "$app2" && scen "corner: remote back to the corner one" ok \
+    || scen "corner: remote back to the corner one" "on top: $top; $f"
   two corner:2:0 6
   p2=$(place_of "$app2")
   [ "$p2" = "5 1392 762 1872 1032" ] && scen "corner: bottom right, small" ok || scen "corner: bottom right, small" "$p2"

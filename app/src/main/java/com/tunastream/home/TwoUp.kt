@@ -45,6 +45,8 @@ object TwoUp {
     private const val OWN = "two_up_own_"
     private const val CONTROL_OK = "two_up_control_ok"
     private const val FOCUS = "two_up_focus"
+    /** The window kept in sight on top without the remote (a task id), while there is one. */
+    private const val KEPT = "two_up_kept"
     private const val FIT = "two_up_fit"
     private const val DENSITY_SET = "two_up_density_set"
     /** When the TV last started, as of Two at once starting: a restart since means it's over. */
@@ -82,7 +84,21 @@ object TwoUp {
     const val SOUND_FOLLOW = 3
 
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
-    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    /**
+     * Two at once's work with the TV, one step at a time. A step that goes wrong (the TV
+     * answering something unexpected) is noted and passed over: it never stops TunaHome.
+     */
+    private val worker = object : java.util.concurrent.Executor {
+        private val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+        override fun execute(step: Runnable) = pool.execute {
+            try {
+                step.run()
+            } catch (e: Throwable) {
+                Log.e(TAG, "Two at once: a step went wrong", e)
+                HomeButtonService.running?.let { CrashLog.note(it, e) }
+            }
+        }
+    }
 
     private fun global(context: Context, key: String): Boolean = try {
         Settings.Global.getInt(context.contentResolver, key, 0) != 0
@@ -249,6 +265,7 @@ object TwoUp {
             TvControl.setMode(context, it.id, TvControl.FULL_SCREEN, toFront = false)
             TvControl.setSound(context, it.pkg, true)
         }
+        allFocusable(context)
         // The size first, so each app lays itself out once
         applyFit(context)
         val corner = layout(context) == CORNER
@@ -362,7 +379,7 @@ object TwoUp {
                 val task = tasks.firstOrNull { it.pkg == pkg } ?: continue
                 val full = layout(context) == CORNER && which == 0
                 val right = if (full) task.mode == TvControl.FULL_SCREEN
-                else task.mode == TvControl.WINDOW && task.bounds == boundsOf(context, which)
+                else task.mode == TvControl.WINDOW && near(task.bounds, boundsOf(context, which))
                 if (!right) {
                     Log.i(TAG, "Two at once: $pkg wasn't in its place yet; placing it again")
                     putInPlace(context, task, which)
@@ -374,8 +391,13 @@ object TwoUp {
         }
     }
 
+    /** Within a few dots: Android may round a window's edges, and placing it again would only restart the app. */
+    private fun near(a: Rect, b: Rect) = Math.abs(a.left - b.left) <= 8 && Math.abs(a.top - b.top) <= 8 &&
+        Math.abs(a.right - b.right) <= 8 && Math.abs(a.bottom - b.bottom) <= 8
+
     /** Puts both windows where the layout says (or where they were put). */
     private fun applyPlaces(context: Context) {
+        allFocusable(context)
         applyFit(context)
         val tasks = TvControl.tasks(context) ?: return
         var corner: TvControl.Task? = null
@@ -560,6 +582,21 @@ object TwoUp {
         }))
     }
 
+    /**
+     * The sound to the other one: from the one that has it to the one that hasn't (from both:
+     * to the one without the remote). It then stays there until changed, the remote or not.
+     */
+    fun swapSound(context: Context) {
+        val next = when (soundNow(context)) {
+            SOUND_FIRST -> SOUND_SECOND
+            SOUND_SECOND -> SOUND_FIRST
+            else -> if (remoteAt(context) == 0) SOUND_SECOND else SOUND_FIRST
+        }
+        setSound(context, next)
+        val name = label(context, if (next == SOUND_FIRST) first(context) else second(context))
+        say(context, context.getString(R.string.two_up_sound, context.getString(R.string.two_up_sound_only, name)))
+    }
+
     /** The corner window to the next corner (in a corner layout; it becomes one if it isn't). */
     fun nextCorner(context: Context) {
         val next = if (layout(context) == CORNER) (cornerPlace(context) + 1) % 4 else cornerPlace(context)
@@ -717,6 +754,7 @@ object TwoUp {
     private fun endControlled(context: Context, inFront: String): Boolean {
         // Every window goes back full screen, not just the newest copy of each app: earlier
         // versions (and Two at once without the debugging connection) opened extra copies
+        allFocusable(context)
         for (attempt in 0..1) {
             val tasks = TvControl.tasks(context) ?: break
             val windowed = tasks.filter { it.mode == TvControl.WINDOW }
@@ -760,15 +798,48 @@ object TwoUp {
         }
     }
 
+    private fun area(context: Context, t: TvControl.Task): Rect = if (t.mode == TvControl.WINDOW) t.bounds else screen(context)
+
+    /**
+     * The remote to [target]. A smaller window over it (the corner one) stays on top, in sight,
+     * instead of going behind it: it's only made one that doesn't take the remote.
+     */
+    private fun giveRemote(context: Context, target: TvControl.Task, other: TvControl.Task?) {
+        if (other != null) {
+            val t = area(context, target)
+            val o = area(context, other)
+            val smallerOver = Rect.intersects(t, o) && o.width() * o.height() < t.width() * t.height()
+            if (smallerOver && TvControl.keepOnTop(context, other.id, target.id)) {
+                Log.i(TAG, "Two at once: ${other.pkg} kept in sight on top")
+                Prefs.of(context).edit().putInt(KEPT, other.id).apply()
+                return
+            }
+        }
+        Prefs.of(context).edit().remove(KEPT).apply()
+        TvControl.focusable(context, target.id, true)
+        TvControl.front(context, target.id)
+    }
+
+    /** Both may take the remote again (the start of a layout, and the end). */
+    private fun allFocusable(context: Context) {
+        val a = first(context)
+        val b = second(context)
+        TvControl.tasks(context)?.filter { it.pkg == a || it.pkg == b || it.mode == TvControl.WINDOW }
+            ?.forEach { TvControl.focusable(context, it.id, true) }
+        Prefs.of(context).edit().remove(KEPT).apply()
+    }
+
     /** Gives the remote to one of the two (it comes to the front, in its own window). */
     fun focus(context: Context, which: Int) {
         val app = context.applicationContext
         val pkg = (if (which == 0) first(app) else second(app)) ?: return
         Prefs.of(app).edit().putInt(FOCUS, which).apply()
         worker.execute {
-            val task = if (controlled(app) || checkControl(app)) TvControl.taskOf(app, pkg) else null
+            val tasks = if (controlled(app) || checkControl(app)) TvControl.tasks(app) else null
+            val task = tasks?.firstOrNull { it.pkg == pkg }
             if (task != null) {
-                TvControl.front(app, task.id)
+                val otherPkg = if (which == 0) second(app) else first(app)
+                giveRemote(app, task, tasks.firstOrNull { it.pkg == otherPkg })
                 if (sound(app) == SOUND_FOLLOW && active(app)) applySound(app)
             } else {
                 // The window that's already there comes to the front
@@ -789,17 +860,19 @@ object TwoUp {
         worker.execute {
             val tasks = if (controlled(app) || checkControl(app)) TvControl.tasks(app) else null
             if (tasks != null) {
-                // Newest first: the first of the two in the list is the one with the remote now
                 val ta = tasks.firstOrNull { it.pkg == a }
                 val tb = tasks.firstOrNull { it.pkg == b }
-                val now = tasks.firstOrNull { it.pkg == a || it.pkg == b }
+                // The one with the remote now: the one in front (newest first), except a window
+                // kept in sight on top, which hasn't got it
+                val kept = Prefs.of(app).getInt(KEPT, -1)
+                val now = tasks.firstOrNull { (it.pkg == a || it.pkg == b) && it.id != kept }
                 // The other one; if it has closed (or stopped) since, it's opened again in its window
                 val wantSecond = now?.pkg == a || ta == null && tb == null
                 val target = (if (wantSecond) tb else ta)
                     ?: openAndFind(app, if (wantSecond) b else a)?.also { putInPlace(app, it, if (wantSecond) 1 else 0) }
                     ?: return@execute
                 Log.i(TAG, "Two at once: the remote from ${now?.pkg} to ${target.pkg}")
-                TvControl.front(app, target.id)
+                giveRemote(app, target, if (target.pkg == a) tb else ta)
                 Prefs.of(app).edit().putInt(FOCUS, if (target.pkg == a) 0 else 1).apply()
                 if (sound(app) == SOUND_FOLLOW) applySound(app)
                 val bounds = if (target.mode == TvControl.WINDOW) target.bounds else screen(app)
@@ -879,6 +952,7 @@ class TwoUpActivity : Activity() {
                 "switch" -> TwoUp.switchRemote(this)
                 "swap" -> TwoUp.swap(this)
                 "sound" -> p.getOrNull(1)?.toIntOrNull()?.let { TwoUp.setSound(this, it.coerceIn(0, 3)) }
+                "soundswap" -> TwoUp.swapSound(this)
                 "layout" -> p.getOrNull(1)?.toIntOrNull()?.let { if (it == TwoUp.CORNER) TwoUp.setCorner(this) else TwoUp.setLayout(this, it.coerceIn(0, 2)) }
                 "corner" -> TwoUp.setCorner(this, place = p.getOrNull(1)?.toIntOrNull() ?: 0, size = p.getOrNull(2)?.toIntOrNull() ?: 1)
                 "fit" -> TwoUp.setFit(this, p.getOrNull(1) == "1")
@@ -947,6 +1021,8 @@ class TwoUpActivity : Activity() {
                     staying = true
                     pickOne(getString(R.string.two_up_sound_title), sounds, TwoUp.sound(this)) { TwoUp.setSound(this, it) }
                 }
+                labels.add(getString(R.string.two_up_sound_swap))
+                actions.add { TwoUp.swapSound(this) }
                 val layouts = arrayOf(getString(R.string.two_up_big_small), getString(R.string.two_up_halves), getString(R.string.two_up_own),
                     getString(R.string.two_up_corner))
                 labels.add(getString(R.string.two_up_layout, layouts[TwoUp.layout(this).coerceIn(0, 3)]))

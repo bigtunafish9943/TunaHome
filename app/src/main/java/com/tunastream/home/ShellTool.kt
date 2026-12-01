@@ -14,6 +14,8 @@ import java.io.InputStreamReader
  *   mode <taskId> <mode> [back]   -> 1 full screen, 5 window ("back": without bringing it forward)
  *   place <taskId> <l> <t> <r> <b>
  *   front <taskId>
+ *   keep <topId> <focusId>          -> the first stays on top in sight, the second gets the remote
+ *   focusable <taskId> 0|1          -> whether it may take the remote
  *   quit
  *
  * Android 10 and 11's activity task manager is used directly (a hidden interface, which is why
@@ -50,6 +52,8 @@ object ShellTool {
             "mode" -> ok(setMode(p[1].toInt(), p[2].toInt(), p.getOrNull(3) != "back"))
             "place" -> ok(place(p[1].toInt(), Rect(p[2].toInt(), p[3].toInt(), p[4].toInt(), p[5].toInt())))
             "front" -> ok(front(p[1].toInt()))
+            "keep" -> keep(p[1].toInt(), p[2].toInt())
+            "focusable" -> ok(focusable(p[1].toInt(), p[2] == "1"))
             "ping" -> "ok"
             else -> "error unknown ${p[0]}"
         }
@@ -107,6 +111,58 @@ object ShellTool {
     private fun front(taskId: Int): Boolean {
         method("setFocusedTask", Int::class.javaPrimitiveType!!).invoke(service, taskId)
         return true
+    }
+
+    // A window that stays on top without the remote (the corner one, while the big one under it
+    // has the remote): Android gives the remote to the top window that may take it, so the top
+    // one is made one that may not, and put back on top. Android 11's window organizer does it.
+
+    private fun rawTasks(): List<Any> {
+        @Suppress("UNCHECKED_CAST")
+        return try {
+            method("getTasks", Int::class.javaPrimitiveType!!).invoke(service, 30)
+        } catch (e: NoSuchMethodException) {
+            method("getFilteredTasks", Int::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!)
+                .invoke(service, 30, false)
+        } as List<Any>
+    }
+
+    private fun token(taskId: Int): Any {
+        val info = rawTasks().firstOrNull { it.javaClass.getField("taskId").getInt(it) == taskId }
+            ?: throw IllegalStateException("no task $taskId")
+        return info.javaClass.getField("token").get(info) ?: throw IllegalStateException("no token")
+    }
+
+    private fun transaction(fill: (Any, Class<*>, Class<*>) -> Unit) {
+        val wctClass = Class.forName("android.window.WindowContainerTransaction")
+        val tokenClass = Class.forName("android.window.WindowContainerToken")
+        val wct = wctClass.getConstructor().newInstance()
+        fill(wct, wctClass, tokenClass)
+        val controller = method("getWindowOrganizerController").invoke(service)!!
+        controller.javaClass.getMethod("applyTransaction", wctClass).invoke(controller, wct)
+    }
+
+    private fun focusable(taskId: Int, on: Boolean): Boolean {
+        val t = token(taskId)
+        transaction { wct, c, tc -> c.getMethod("setFocusable", tc, Boolean::class.javaPrimitiveType!!).invoke(wct, t, on) }
+        return true
+    }
+
+    /** [top] stays on top, where it can be seen, and [focus] (under it) gets the remote. */
+    private fun keep(top: Int, focus: Int): String {
+        val t = token(top)
+        front(focus)
+        transaction { wct, c, tc -> c.getMethod("setFocusable", tc, Boolean::class.javaPrimitiveType!!).invoke(wct, t, false) }
+        // Back on top: by the organizer where it allows it, otherwise as a window brought forward
+        // (which, as it may no longer take the remote, leaves the remote where it is)
+        return try {
+            transaction { wct, c, tc -> c.getMethod("reorder", tc, Boolean::class.javaPrimitiveType!!).invoke(wct, t, true) }
+            "ok"
+        } catch (e: Throwable) {
+            val cause = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
+            setMode(top, 5, true)
+            "ok raised (${cause.javaClass.simpleName})"
+        }.let { if (it == "ok") it else "${it.substringAfter("ok ")}\nok" }
     }
 }
 

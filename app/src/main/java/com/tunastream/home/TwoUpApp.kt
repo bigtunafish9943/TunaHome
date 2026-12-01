@@ -236,6 +236,10 @@ class TwoUpAppActivity : BaseActivity() {
                         build()
                     }
                 }
+                row(getString(R.string.two_up_sound_swap), getString(R.string.two_up_sound_swap_summary)) {
+                    TwoUp.swapSound(this)
+                    build()
+                }
             }
             row(getString(R.string.two_up_pick_layout), layouts[TwoUp.layout(this).coerceIn(0, 3)]) {
                 chooseOne(getString(R.string.two_up_pick_layout), layouts.toList(), TwoUp.layout(this)) {

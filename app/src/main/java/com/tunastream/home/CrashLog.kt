@@ -59,6 +59,23 @@ object CrashLog {
         false
     }
 
+    /**
+     * A problem TunaHome caught and got past (nothing stopped), kept the same way so it can be
+     * read in Settings and passed on.
+     */
+    fun note(context: Context, error: Throwable) {
+        try {
+            val trace = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
+            val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+            File(context.filesDir, FILE).writeText(
+                "TunaHome ${BuildConfig.VERSION_NAME} on ${Build.MODEL}, Android ${Build.VERSION.RELEASE}\n" +
+                    "$time, caught and passed over (nothing stopped)\n\n$trace"
+            )
+        } catch (e: Throwable) {
+            // Nothing more to do
+        }
+    }
+
     fun read(context: Context): String? {
         val file = File(context.filesDir, FILE)
         return if (file.exists()) file.readText() else null
