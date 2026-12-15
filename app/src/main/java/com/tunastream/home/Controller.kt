@@ -77,10 +77,15 @@ class ControllerActivity : BaseActivity() {
             XboxPad.State.IN_A_GAME -> getString(R.string.controller_in_game, name)
             XboxPad.State.NO_USB_ACCESS -> getString(R.string.controller_no_usb, name)
             XboxPad.State.NEEDS_CONTROL -> getString(R.string.controller_needs_control, name)
+            XboxPad.State.PAD_FAILED -> getString(R.string.controller_pad_failed, name)
             XboxPad.State.STARTING -> getString(R.string.controller_starting, name)
         }) {
             when (state) {
                 XboxPad.State.NEEDS_CONTROL -> TvControlActivity.open(this)
+                XboxPad.State.PAD_FAILED -> {
+                    XboxPad.restart(this)
+                    Toast.makeText(this, R.string.controller_restarting, Toast.LENGTH_LONG).show()
+                }
                 // Asked again (TunaHome otherwise asks once per plug-in)
                 XboxPad.State.NO_USB_ACCESS -> XboxPad.restart(this)
                 else -> XboxPad.check(this)
@@ -221,7 +226,7 @@ object SelfTest {
             val pad = TvShell.open(c, "hid -")
             var seen = false
             if (pad != null) {
-                pad.writeLine(XboxReport.registerJson().replace("Xbox 360 Controller (TunaHome)", name))
+                pad.writeLine(XboxReport.registerJson().replace(XboxReport.NAME, name))
                 val until = SystemClock.uptimeMillis() + 5000
                 while (!seen && SystemClock.uptimeMillis() < until) {
                     seen = InputDevice.getDeviceIds().any { InputDevice.getDevice(it)?.name == name }

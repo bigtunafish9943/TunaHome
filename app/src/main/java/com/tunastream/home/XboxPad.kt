@@ -150,7 +150,12 @@ object XboxPad {
         if (!lent) return@Runnable
         worker.execute {
             if (!lent) return@execute
-            if (inUseElsewhere(c)) {
+            val busy = try {
+                inUseElsewhere(c)
+            } catch (e: Throwable) {
+                false
+            }
+            if (busy) {
                 main.postDelayed(stillLent, 5000)
             } else {
                 Log.i(TAG, "Xbox pad: nothing is reading the controller now; TunaHome takes it back")
@@ -172,7 +177,9 @@ object XboxPad {
     private fun inUseElsewhere(context: Context): Boolean {
         val device = wanted(context) ?: return false
         val usb = context.getSystemService(Context.USB_SERVICE) as UsbManager
-        if (!usb.hasPermission(device)) return true
+        // Without access TunaHome can't tell; it's taken as free, so check() asks for access
+        // (a controller that came back from sleep is a new device, with no access yet)
+        if (!usb.hasPermission(device)) return false
         val connection = try {
             usb.openDevice(device)
         } catch (e: Exception) {
@@ -251,7 +258,15 @@ object XboxPad {
             return
         }
         val app = context.applicationContext
-        worker.execute { start(app, usb, device) }
+        worker.execute {
+            // A controller that goes at the wrong moment never stops TunaHome: the watchdog tries again
+            try {
+                start(app, usb, device)
+            } catch (e: Throwable) {
+                Log.w(TAG, "Xbox pad: couldn't start", e)
+                CrashLog.note(app, e)
+            }
+        }
     }
 
     fun stop() {
@@ -262,7 +277,7 @@ object XboxPad {
 
     // ------------------------------------------------------------------ for the Controller page
 
-    enum class State { NONE, ANDROID_RUNS_IT, WORKING, IN_A_GAME, NO_USB_ACCESS, NEEDS_CONTROL, STARTING }
+    enum class State { NONE, ANDROID_RUNS_IT, WORKING, IN_A_GAME, NO_USB_ACCESS, NEEDS_CONTROL, PAD_FAILED, STARTING }
 
     /** When the controller last sent anything (uptime ms; 0 = not yet). */
     @Volatile var lastInputAt = 0L
@@ -285,6 +300,7 @@ object XboxPad {
             running != null -> State.WORKING
             lent -> State.IN_A_GAME
             !usb.hasPermission(xbox) -> State.NO_USB_ACCESS
+            lastProblem == "shell" && hidFailed -> State.PAD_FAILED
             lastProblem == "shell" -> State.NEEDS_CONTROL
             else -> State.STARTING
         }
@@ -386,11 +402,11 @@ object XboxPad {
         if (pad == null) {
             lastProblem = "shell"
             padFailures++
-            Log.w(TAG, "Xbox pad: the TV's debugging connection can't be used ($padFailures in a row)")
+            Log.w(TAG, "Xbox pad: no controller for Android (${if (hidFailed) "the hid tool" else "the TV's debugging connection"}; $padFailures in a row)")
             r.stop()
             // Said once each time it's plugged in (or the TV starts), and only when it's not just
             // the TV still starting up: the watchdog tries again in the meantime
-            if (padFailures >= 3 && !toldAboutControl && TvShell.state(context) != TvShell.State.READY) {
+            if (padFailures >= 3 && !toldAboutControl && !hidFailed && TvShell.state(context) != TvShell.State.READY) {
                 toldAboutControl = true
                 main.post { android.widget.Toast.makeText(context, R.string.xbox_pad_needs_control, android.widget.Toast.LENGTH_LONG).show() }
             }
@@ -400,7 +416,17 @@ object XboxPad {
         r.pad = pad
         lastProblem = null
         // Everything in place before it counts as running (the watchdog looks at all of it)
-        val thread = Thread({ readLoop(context, r) }, "TunaHome Xbox pad")
+        val thread = Thread({
+            try {
+                readLoop(context, r)
+            } catch (e: Throwable) {
+                Log.w(TAG, "Xbox pad: reading stopped", e)
+                if (running === r) {
+                    running = null
+                    r.stop()
+                }
+            }
+        }, "TunaHome Xbox pad")
         r.thread = thread
         running = r
         thread.start()
@@ -414,17 +440,15 @@ object XboxPad {
             val began = SystemClock.uptimeMillis()
             val n = r.connection.bulkTransfer(r.input, buffer, buffer.size, 1000)
             if (n < 0) {
-                // A timeout takes the full second; failing at once means the adapter has gone
+                // A timeout takes the full second; failing at once means the connection ended
                 if (SystemClock.uptimeMillis() - began < 900) {
-                    if (wanted(context)?.deviceName == r.device.deviceName) {
-                        // Still plugged in: another app took it; it comes back when that's done
-                        Log.i(TAG, "Xbox pad: another app took the controller")
-                        lent = true
-                        stillLentContext = context.applicationContext
-                        main.removeCallbacks(stillLent)
-                        main.postDelayed(stillLent, 8000)
-                    } else {
-                        Log.i(TAG, "Xbox pad: the controller went")
+                    if (!r.stopped) {
+                        // The adapter went (the controller asleep, or unplugged), or an app took
+                        // it. Either way TunaHome looks again shortly: a plain claim, which
+                        // never takes it from an app that has it, and tries again while it's busy.
+                        Log.i(TAG, "Xbox pad: the controller's connection ended; looking again shortly")
+                        val app = context.applicationContext
+                        main.postDelayed({ check(app) }, 2000)
                     }
                     break
                 }
@@ -453,13 +477,40 @@ object XboxPad {
 
     // ------------------------------------------------------------------ the controller Android sees
 
+    /** The controller Android sees, made with the TV's hid tool: null if it can't be made. */
     private fun openPad(context: Context): TvShell.Stream? {
-        val pad = TvShell.open(context, "hid -") ?: return null
+        val before = padIds()
+        val pad = TvShell.open(context, "hid -") ?: run {
+            hidFailed = false
+            return null
+        }
         if (!pad.writeLine(XboxReport.registerJson())) {
             pad.close()
             return null
         }
-        return pad
+        // Only once Android has the new controller (the hid tool may refuse, or end, quietly)
+        val until = SystemClock.uptimeMillis() + 4000
+        while (SystemClock.uptimeMillis() < until) {
+            if (!pad.open) break
+            if ((padIds() - before).isNotEmpty()) {
+                hidFailed = false
+                return pad
+            }
+            Thread.sleep(100)
+        }
+        val said = generateSequence { pad.readLine(0) }.take(5).joinToString(" | ")
+        Log.w(TAG, "Xbox pad: the TV's hid tool didn't make the controller${if (said.isNotEmpty()) ": $said" else ""}")
+        pad.close()
+        hidFailed = true
+        return null
     }
+
+    /** The controllers TunaHome made that Android has now. */
+    private fun padIds(): Set<Int> = InputDevice.getDeviceIds().filter {
+        InputDevice.getDevice(it)?.name == XboxReport.NAME
+    }.toSet()
+
+    /** The TV's debugging connection works, but its hid tool didn't make the controller. */
+    @Volatile private var hidFailed = false
 
 }

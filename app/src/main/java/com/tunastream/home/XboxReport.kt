@@ -7,6 +7,9 @@ package com.tunastream.home
  * it's checked on every build.
  */
 object XboxReport {
+    /** The name Android (and games) see. */
+    const val NAME = "Xbox 360 Controller (TunaHome)"
+
     /**
      * A gamepad with 16 buttons, a hat, four 16-bit stick axes and two 8-bit triggers. With an
      * Xbox 360 controller's ids, Android's own layout for that controller names everything
@@ -31,7 +34,7 @@ object XboxReport {
     /** The `hid` tool's command that makes the controller. */
     fun registerJson(): String {
         val descriptor = DESCRIPTOR.joinToString(",") { hex(it) }
-        return "{\"id\":\"1\",\"command\":\"register\",\"name\":\"Xbox 360 Controller (TunaHome)\"," +
+        return "{\"id\":\"1\",\"command\":\"register\",\"name\":\"$NAME\"," +
             "\"vid\":\"0x045e\",\"pid\":\"0x028e\",\"bus\":\"usb\",\"descriptor\":[$descriptor]}"
     }
 
