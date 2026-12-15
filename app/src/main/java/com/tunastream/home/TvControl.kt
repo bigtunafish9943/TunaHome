@@ -124,9 +124,32 @@ object TvControl {
     }
 
     /** The two developer settings windows need, turned on (they take effect at once). */
-    fun allowWindows(context: Context): Boolean = TvShell.run(context,
-        "settings put global enable_freeform_support 1",
-        "settings put global force_resizable_activities 1") != null
+    fun allowWindows(context: Context): Boolean {
+        keepAllowed(context)
+        return TvShell.run(context,
+            "settings put global enable_freeform_support 1",
+            "settings put global force_resizable_activities 1") != null
+    }
+
+    /**
+     * The TV stops forgetting TunaHome: Android 11 and later drop an allowed debugging key that
+     * hasn't connected for 7 days ("Disable adb authorization timeout" in Developer options is
+     * this setting). Done once, while connected; true when it's done.
+     */
+    fun keepAllowed(context: Context): Boolean {
+        val p = Prefs.of(context)
+        if (p.getBoolean(KEEP_ALLOWED, false)) return true
+        val out = TvShell.run(context,
+            "settings put global adb_allowed_connection_time 0",
+            "settings get global adb_allowed_connection_time") ?: return false
+        val done = out.getOrNull(1)?.trim() == "0"
+        if (done) {
+            p.edit().putBoolean(KEEP_ALLOWED, true).apply()
+            Log.i(TAG, "TV control: the TV no longer forgets TunaHome after a week")
+        }
+        return done
+    }
+    private const val KEEP_ALLOWED = "tv_keep_allowed"
 
     /** The screen's own density (dots per inch, as Android counts them), or null when the TV can't be asked. */
     fun physicalDensity(context: Context): Int? {

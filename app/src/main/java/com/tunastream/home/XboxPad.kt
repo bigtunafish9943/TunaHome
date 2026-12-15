@@ -419,6 +419,8 @@ object XboxPad {
             return
         }
         padFailures = 0
+        // While connected: the TV stops forgetting TunaHome after a week (once)
+        TvControl.keepAllowed(context)
         r.pad = pad
         lastProblem = null
         // Everything in place before it counts as running (the watchdog looks at all of it)

@@ -477,6 +477,8 @@ if [ -n "${app2:-}" ]; then
   adb shell monkey -p "$app2" -c android.intent.category.LEANBACK_LAUNCHER 1 > /dev/null 2>&1; sleep 4
   two "$app1,$app2,1" 14
   [ "$(adb shell settings get global enable_freeform_support | tr -d '\r')" = 1 ] && scen "it turns the window settings on" ok || scen "it turns the window settings on" "still off" strict
+  t=$(adb shell settings get global adb_allowed_connection_time | tr -d '\r')
+  [ "$t" = 0 ] && scen "the TV stops forgetting TunaHome after a week" ok || scen "the TV stops forgetting TunaHome after a week" "adb_allowed_connection_time=$t" strict
   p1=$(place_of "$app1"); p2=$(place_of "$app2")
   [ "$p1" = "5 0 273 948 806" ] && scen "side by side: first window" ok || scen "side by side: first window" "$p1"
   [ "$p2" = "5 972 273 1920 806" ] && scen "side by side: second (was open) window" ok || scen "side by side: second (was open) window" "$p2"
