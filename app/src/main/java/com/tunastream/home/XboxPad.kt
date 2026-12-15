@@ -406,7 +406,13 @@ object XboxPad {
             r.stop()
             // Said once each time it's plugged in (or the TV starts), and only when it's not just
             // the TV still starting up: the watchdog tries again in the meantime
-            if (padFailures >= 3 && !toldAboutControl && !hidFailed && TvShell.state(context) != TvShell.State.READY) {
+            val shell = if (hidFailed) TvShell.State.READY else TvShell.state(context)
+            if (shell == TvShell.State.NOT_ALLOWED && TvShell.allowedBefore(context) && !askedAgain) {
+                // It allowed TunaHome before and has forgotten it: the TV asks again now (once
+                // each time TunaHome starts), rather than the controller quietly not working
+                askedAgain = true
+                askAgain(context)
+            } else if (padFailures >= 3 && !toldAboutControl && shell != TvShell.State.READY) {
                 toldAboutControl = true
                 main.post { android.widget.Toast.makeText(context, R.string.xbox_pad_needs_control, android.widget.Toast.LENGTH_LONG).show() }
             }
@@ -509,6 +515,27 @@ object XboxPad {
     private fun padIds(): Set<Int> = InputDevice.getDeviceIds().filter {
         InputDevice.getDevice(it)?.name == XboxReport.NAME
     }.toSet()
+
+    /** Asked the TV again this time TunaHome is running (after it forgot TunaHome). */
+    @Volatile private var askedAgain = false
+
+    /** The TV's own "Allow network debugging?" for TunaHome, then the controller starts. */
+    private fun askAgain(context: Context) {
+        Log.i(TAG, "Xbox pad: the TV forgot TunaHome's permission; asking again")
+        main.post { android.widget.Toast.makeText(context, R.string.xbox_pad_ask_again, android.widget.Toast.LENGTH_LONG).show() }
+        Thread({
+            val state = try {
+                TvShell.ask(context)
+            } catch (e: Throwable) {
+                TvShell.State.NOT_ALLOWED
+            }
+            Log.i(TAG, "Xbox pad: after asking again: $state")
+            if (state == TvShell.State.READY) {
+                padFailures = 0
+                main.post { check(context) }
+            }
+        }, "TunaHome ask again").start()
+    }
 
     /** The TV's debugging connection works, but its hid tool didn't make the controller. */
     @Volatile private var hidFailed = false

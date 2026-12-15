@@ -66,6 +66,19 @@ object TvShell {
 
     class Refused(val state: State) : Exception(state.name)
 
+    private const val ALLOWED_BEFORE = "tv_shell_allowed_before"
+
+    /**
+     * Whether the TV has allowed TunaHome at some point. If it then refuses, it has forgotten
+     * TunaHome (Android 11 and later drop an allowed key that hasn't connected for 7 days, unless
+     * "Disable adb authorization timeout" is on in Developer options), rather than never allowed it.
+     */
+    fun allowedBefore(context: Context): Boolean {
+        val p = Prefs.of(context)
+        // (Two at once's own note counts too: it was kept before this one was)
+        return p.getBoolean(ALLOWED_BEFORE, false) || p.getBoolean("two_up_control_ok", false)
+    }
+
     // ------------------------------------------------------------------ the key
 
     private var keys: KeyPair? = null
@@ -224,7 +237,10 @@ object TvShell {
                     throw Refused(State.NOT_ALLOWED)
                 }
                 when (m.command) {
-                    A_CNXN -> return connection
+                    A_CNXN -> {
+                        if (!allowedBefore(context)) Prefs.of(context).edit().putBoolean(ALLOWED_BEFORE, true).apply()
+                        return connection
+                    }
                     A_STLS -> throw Refused(State.PAIRING_ONLY)
                     A_AUTH -> {
                         if (m.arg0 != AUTH_TOKEN) continue
