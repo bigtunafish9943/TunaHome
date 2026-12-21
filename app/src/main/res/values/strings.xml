@@ -1367,6 +1367,8 @@
     <string name="test_pad_working_seen">TunaHome is running the controller (it last sent something %1$d seconds ago)</string>
     <string name="test_rumble_sent">A buzz was sent: the controller should have rumbled</string>
     <string name="test_pad_in_game">A TunaReceive game has the controller, with rumble</string>
+    <string name="test_watch_on">TunaHome is watching the controller</string>
+    <string name="test_watch_off">TunaHome\'s Home button service is off, so the controller isn\'t watched: turn TunaHome on in Settings, Accessibility</string>
     <string name="test_pad_not_running">TunaHome isn\'t running the controller: use Start it again</string>
     <string name="test_all_good">Everything works.</string>
     <string name="test_some_broken">Fix the first ✗ and run the self-test again.</string>

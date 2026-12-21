@@ -521,6 +521,8 @@ class HomeActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        // The controller in Xbox mode starts from here too, should the Home button service be off
+        XboxPad.check(this)
         // Watch Next needs "TV listings" to see other apps' shows: asked once, when the row is there
         if (sections.any { it.row.kind == Rows.WATCH_NEXT }) {
             WatchNext.askOnce(this, LISTINGS_REQUEST)

@@ -240,8 +240,11 @@ object SelfTest {
             if (TvControl.tasks(c) != null) ok(c.getString(R.string.test_helper)) else bad(c.getString(R.string.test_helper_failed))
         }
 
-        // 5. TunaHome's controller itself
+        // 5. TunaHome's controller itself (watched by the Home button service: plugging in,
+        // coming back after a game, starting again if it stops)
         if (xbox) {
+            if (HomeButtonService.running != null) ok(c.getString(R.string.test_watch_on))
+            else bad(c.getString(R.string.test_watch_off))
             when (XboxPad.state(c)) {
                 XboxPad.State.WORKING -> {
                     val ago = XboxPad.lastInputAt.takeIf { it > 0 }?.let { (SystemClock.uptimeMillis() - it) / 1000 }
