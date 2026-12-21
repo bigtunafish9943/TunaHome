@@ -51,6 +51,9 @@ object XboxPad {
      */
     private val askedFor = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
     private const val ASK_AGAIN_MS = 30_000L
+    /** Devices TunaHome tried giving itself access to through the TV (once per plug-in). */
+    private val grantTried = java.util.Collections.synchronizedSet(HashSet<String>())
+    @Volatile private var granting = false
     private const val ASK_MAX = 3
     /** A USB access question is on screen (Android shows one at a time). */
     @Volatile private var asking = false
@@ -103,6 +106,8 @@ object XboxPad {
                     UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                         intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)?.let {
                             askedFor.remove(it.deviceName)
+                            grantTried.remove(it.deviceName)
+                            main.post { toldStuck.remove(it.deviceName) }
                             claimTries.remove(it.deviceName)
                         }
                         toldAboutControl = false
@@ -257,22 +262,98 @@ object XboxPad {
     private val watchdog: Runnable = Runnable {
         val c = watchdogContext ?: return@Runnable
         var broken = false
+        val now = SystemClock.uptimeMillis()
+        val pads = padNames()
         for (r in running.values) {
-            if (r.stopped || r.pad?.open != true || r.thread?.isAlive != true) {
-                Log.i(TAG, "Xbox pad: player ${r.slot + 1}'s link to the TV ended; starting it again")
+            val why = when {
+                r.stopped || r.thread?.isAlive != true -> "its reading stopped"
+                r.pad?.open != true -> "its link to the TV ended"
+                // Android itself must still have the controller (the TV may stop the tool behind it)
+                now - r.padSince > 5000 && XboxReport.nameFor(r.slot) !in pads -> "Android no longer has its controller"
+                now - r.lastBeat > 75_000 -> "the adapter stopped answering"
+                else -> null
+            }
+            if (why != null) {
+                Log.i(TAG, "Xbox pad: player ${r.slot + 1}: $why; starting it again")
                 stopOne(r.device.deviceName)
                 broken = true
+            } else if (now - r.lastBeat > 30_000) {
+                heartbeat(r)
             }
         }
+        val waiting = if (lent) emptyList() else wantedAll(c).filter { !running.containsKey(it.deviceName) }
         if (broken) {
             main.postDelayed({ check(c) }, 1000)
-        } else if (!lent && wantedAll(c).any { !running.containsKey(it.deviceName) }) {
+        } else if (waiting.isNotEmpty()) {
             claimTries.clear()
             check(c)
         }
+        noticeIfStuck(c, waiting.map { it.deviceName }.toSet(), now)
         main.postDelayed(watchdog, WATCHDOG_MS)
     }
     private const val WATCHDOG_MS = 5_000L
+
+    /** Since when each plugged-in adapter hasn't been working (uptime ms), and those told about. */
+    private val notWorkingSince = HashMap<String, Long>()
+    private val toldStuck = HashSet<String>()
+    private const val STUCK_MS = 30_000L
+
+    /**
+     * An adapter plugged in that hasn't worked for 30 seconds (and isn't with a game): said on
+     * screen, with one press to fix it, once per plug-in, while the TV is on.
+     */
+    private fun noticeIfStuck(context: Context, waiting: Set<String>, now: Long) {
+        notWorkingSince.keys.retainAll(waiting)
+        for (name in waiting) notWorkingSince.getOrPut(name) { now }
+        val stuck = notWorkingSince.filter { now - it.value > STUCK_MS && it.key !in toldStuck }.keys
+        if (stuck.isEmpty() || asking || granting) return
+        val power = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        if (power?.isInteractive == false) return
+        toldStuck.addAll(stuck)
+        Log.i(TAG, "Xbox pad: ${stuck.size} controller(s) not working after ${STUCK_MS / 1000} s; saying so on screen")
+        try {
+            ControllerProblemActivity.open(context)
+        } catch (e: Exception) {
+            Log.w(TAG, "Xbox pad: can't show the notice: $e")
+        }
+    }
+
+    /** The names of Android's controllers now. */
+    private fun padNames(): Set<String> = InputDevice.getDeviceIds().mapNotNull { InputDevice.getDevice(it)?.name }.toSet()
+
+    /**
+     * Every 30 seconds, each adapter's player light is set again (harmless): an adapter that
+     * takes it is alive; one that has stopped answering for over a minute is started again
+     * (frozen, though still listed as plugged in).
+     */
+    private val beats = Executors.newSingleThreadExecutor()
+    private fun heartbeat(r: Running) {
+        val out = r.output
+        if (out == null) {
+            r.lastBeat = SystemClock.uptimeMillis()
+            return
+        }
+        if (r.beating) return
+        r.beating = true
+        beats.execute {
+            try {
+                val n = r.connection.bulkTransfer(out, byteArrayOf(0x01, 0x03, (0x06 + r.slot).toByte()), 3, 500)
+                if (n >= 0) {
+                    r.lastBeat = SystemClock.uptimeMillis()
+                    r.beatOk = true
+                } else if (!r.beatOk) {
+                    // Never takes it (some adapters): not a sign of anything
+                    r.lastBeat = SystemClock.uptimeMillis()
+                } else {
+                    Log.w(TAG, "Xbox pad: player ${r.slot + 1}'s adapter didn't take the heartbeat")
+                }
+            } catch (e: Throwable) {
+                // Counted as no answer
+            } finally {
+                r.beating = false
+            }
+        }
+    }
 
     /**
      * One look again, soon. Only one is ever waiting (a new one replaces it), so tries from
@@ -303,7 +384,25 @@ object XboxPad {
         for (device in wantedAll(context)) {
             if (running.containsKey(device.deviceName)) continue
             if (!usb.hasPermission(device)) {
-                // One question at a time (Android shows one); the answer brings the next
+                // First, without a question: TunaHome gives itself access through the TV's
+                // debugging connection (and becomes the adapter's app, so Android never asks)
+                if (granting) continue
+                if (device.deviceName !in grantTried) {
+                    grantTried.add(device.deviceName)
+                    granting = true
+                    worker.execute {
+                        val n = try {
+                            TvControl.usbGrant(app)
+                        } catch (e: Throwable) {
+                            null
+                        }
+                        granting = false
+                        Log.i(TAG, "Xbox pad: USB access through the TV: ${n ?: "not possible"}")
+                        main.post { check(app) }
+                    }
+                    continue
+                }
+                // Otherwise Android's own question. One at a time (Android shows one); the answer brings the next
                 if (asking) continue
                 val (times, last) = askedFor[device.deviceName] ?: (0 to 0L)
                 if (times >= ASK_MAX || (times > 0 && SystemClock.uptimeMillis() - last < ASK_AGAIN_MS)) continue
@@ -413,6 +512,9 @@ object XboxPad {
         lent = false
         claimTries.clear()
         askedFor.clear()
+        grantTried.clear()
+        // (The on-screen notice stays once per plug-in: "Fix it" never brings it straight back)
+        notWorkingSince.clear()
         asking = false
         toldAboutControl = false
         padFailures = 0
@@ -429,6 +531,13 @@ object XboxPad {
         @Volatile var stopped = false
         var pad: TvShell.Stream? = null
         var thread: Thread? = null
+        /** When its controller for Android was made (uptime ms). */
+        @Volatile var padSince = 0L
+        /** When the adapter last answered a heartbeat (uptime ms). */
+        @Volatile var lastBeat = SystemClock.uptimeMillis()
+        @Volatile var beating = false
+        /** The adapter has taken a heartbeat at least once (one that never does isn't judged by it). */
+        @Volatile var beatOk = false
 
         fun stop() {
             stopped = true
@@ -498,8 +607,9 @@ object XboxPad {
         // (8BitDo's among them) say nothing until it arrives
         val dummy = ByteArray(20)
         connection.controlTransfer(UsbConstants.USB_DIR_IN or UsbConstants.USB_TYPE_VENDOR or 0x01, 0x01, 0x100, 0, dummy, dummy.size, 100)
-        // Its player's light (1 to 4)
-        output?.let { connection.bulkTransfer(it, byteArrayOf(0x01, 0x03, (0x06 + slot).toByte()), 3, 300) }
+        // Its player's light (1 to 4); whether it takes it says whether heartbeats can be judged
+        val lightTaken = output?.let { connection.bulkTransfer(it, byteArrayOf(0x01, 0x03, (0x06 + slot).toByte()), 3, 300) >= 0 } == true
+        r.beatOk = lightTaken
 
         // None running yet: any controller of TunaHome's that Android still has is left over (from
         // before TunaHome restarted) and would sit there as a dead player 1, so it goes first
@@ -528,6 +638,7 @@ object XboxPad {
         // While connected: the TV stops forgetting TunaHome after a week (once)
         TvControl.keepAllowed(context)
         r.pad = pad
+        r.padSince = SystemClock.uptimeMillis()
         lastProblem = null
         // Everything in place before it counts as running (the watchdog looks at all of it)
         val thread = Thread({
@@ -577,6 +688,7 @@ object XboxPad {
                 pad?.close()
                 r.pad = openPad(context, r.slot)
                 if (r.pad == null) break
+                r.padSince = SystemClock.uptimeMillis()
                 last = null
             }
         }

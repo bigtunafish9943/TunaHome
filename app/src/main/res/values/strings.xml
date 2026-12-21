@@ -1334,6 +1334,11 @@
     <string name="controller_in_game">%1$s in Xbox mode: in a TunaReceive game, with rumble. It comes back to TunaHome after.</string>
     <string name="controller_no_usb">%1$s in Xbox mode: TunaHome isn\'t allowed to use it yet. Select this, then choose Always and OK on the TV.</string>
     <string name="controller_needs_control">%1$s in Xbox mode: not working yet. It needs Control the TV. Select this to set it up.</string>
+    <string name="controller_problem_title">Your controller isn\'t working yet</string>
+    <string name="controller_problem_starting">%1$s in Xbox mode has been plugged in for a while and TunaHome still can\'t pass it on to the TV. Fix it starts it again from the beginning.</string>
+    <string name="controller_problem_fix">Fix it</string>
+    <string name="controller_problem_page">Controller page</string>
+    <string name="controller_problem_later">Not now</string>
     <string name="controller_several">%1$d controllers</string>
     <string name="controller_pad_failed">%1$s in Xbox mode: the TV didn\'t make the controller for Android. Select this to start it again.</string>
     <string name="controller_starting">%1$s in Xbox mode: starting…</string>

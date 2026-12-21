@@ -114,6 +114,17 @@ object TvControl {
         return done(answer)
     }
 
+    /**
+     * TunaHome may always use each controller adapter in Xbox mode that's plugged in, and is its
+     * app: Android never asks about it again. The number given access, or null if the TV
+     * can't be asked.
+     */
+    fun usbGrant(context: Context): Int? {
+        val lines = ask(context, "usb-grant ${context.packageName} ${android.os.Process.myUid()}") ?: return null
+        if (lines.lastOrNull() != "ok") return null
+        return lines.count { it.startsWith("granted ") }.also { Log.i(TAG, "TV control: USB access for $it adapter(s)") }
+    }
+
     /** The app whose window has the remote now (as the TV's window manager says), or null. */
     fun focusedPackage(context: Context): String? =
         ask(context, "focus")?.firstOrNull { it.startsWith("focus ") }?.removePrefix("focus ")?.trim()?.takeIf { it != "-" }

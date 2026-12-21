@@ -7,6 +7,8 @@
 
     <!-- Checking for and downloading updates from GitHub -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The controller in Xbox mode starts as soon as the TV has started -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Reading a controller in Xbox mode over USB (not needed to install) -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <!-- Reading Android TV's Watch Next list (an ordinary permission, granted at install) -->
@@ -262,6 +264,10 @@
                 <action android:name="com.tunastream.home.CONTROLLER_LET_GO" />
                 <action android:name="com.tunastream.home.CONTROLLER_TAKE_BACK" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
         </receiver>
         <!-- A controller in Xbox mode plugged in: TunaHome passes it on to Android -->
         <activity
@@ -300,6 +306,15 @@
             android:exported="false"
             android:noHistory="true"
             android:taskAffinity="com.tunastream.home.tvcontrol"
+            android:theme="@style/TunaHome.Clear" />
+        <!-- A controller that doesn't work: why, and one press to fix it -->
+        <activity
+            android:name=".ControllerProblemActivity"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity="com.tunastream.home.controllerproblem"
             android:theme="@style/TunaHome.Clear" />
         <!-- The Two at once menu: see-through, over the windows, its own task. Open to other
              apps (and the automatic checks) for its one-step commands, as the phone remote has -->

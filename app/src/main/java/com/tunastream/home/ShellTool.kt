@@ -17,6 +17,8 @@ import java.io.InputStreamReader
  *   keep <topId> <focusId>          -> the first stays on top in sight, the second gets the remote
  *   focusable <taskId> 0|1          -> whether it may take the remote
  *   focus                           -> "focus <package>": the app whose window has the remote now
+ *   usb-grant <package> <uid>       -> each controller adapter in Xbox mode: the app may always use
+ *                                      it, and is its app ("granted <n>" lines, then ok)
  *   quit
  *
  * Android 10 and 11's activity task manager is used directly (a hidden interface, which is why
@@ -55,6 +57,7 @@ object ShellTool {
             "front" -> ok(front(p[1].toInt()))
             "keep" -> keep(p[1].toInt(), p[2].toInt())
             "focusable" -> ok(focusable(p[1].toInt(), p[2] == "1"))
+            "usb-grant" -> usbGrant(p[1], p[2].toInt())
             "focus" -> "focus ${currentFocus()?.substringAfter(" u0 ", "")?.substringBefore("/")?.takeIf { it.isNotEmpty() } ?: "-"}\nok"
             "ping" -> "ok"
             else -> "error unknown ${p[0]}"
@@ -200,6 +203,43 @@ object ShellTool {
             return "error the remote stayed with the window on top (${f.substringAfter("u0 ").substringBefore("/")}); the other brought forward instead"
         }
         return if (how == null) "ok" else "$how\nok"
+    }
+
+    /**
+     * The TV's USB service, as the shell may use it: [pkg] (uid [uid]) may use each controller
+     * adapter in Xbox mode from now on, and is the app for it, so Android never asks again (as
+     * ticking "always" would do). Only adapters with an Xbox 360 controller interface.
+     */
+    private fun usbGrant(pkg: String, uid: Int): String {
+        val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
+            .invoke(null, "usb") as android.os.IBinder
+        val usb = Class.forName("android.hardware.usb.IUsbManager\$Stub").getMethod("asInterface", android.os.IBinder::class.java)
+            .invoke(null, binder)!!
+        val bundle = android.os.Bundle()
+        usb.javaClass.getMethod("getDeviceList", android.os.Bundle::class.java).invoke(usb, bundle)
+        val user = uid / 100_000
+        val out = StringBuilder()
+        var n = 0
+        for (key in bundle.keySet()) {
+            @Suppress("DEPRECATION")
+            val device = bundle.getParcelable<android.hardware.usb.UsbDevice>(key) ?: continue
+            val xbox = (0 until device.interfaceCount).any {
+                val f = device.getInterface(it)
+                f.interfaceClass == 255 && f.interfaceSubclass == 93 && f.interfaceProtocol == 1
+            }
+            if (!xbox) continue
+            usb.javaClass.getMethod("grantDevicePermission", android.hardware.usb.UsbDevice::class.java, Int::class.javaPrimitiveType)
+                .invoke(usb, device, uid)
+            try {
+                usb.javaClass.getMethod("setDevicePackage", android.hardware.usb.UsbDevice::class.java, String::class.java, Int::class.javaPrimitiveType)
+                    .invoke(usb, device, pkg, user)
+            } catch (e: Throwable) {
+                // Access for now is what counts; being its app only saves the next question
+            }
+            n++
+            out.append("granted ${device.deviceName}\n")
+        }
+        return out.append("ok").toString()
     }
 
     private fun packageOf(taskId: Int): String? = rawTasks().firstOrNull { it.javaClass.getField("taskId").getInt(it) == taskId }?.let {
