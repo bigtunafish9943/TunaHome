@@ -462,6 +462,9 @@ object XboxPad {
         // Its player's light (1 to 4)
         output?.let { connection.bulkTransfer(it, byteArrayOf(0x01, 0x03, (0x06 + slot).toByte()), 3, 300) }
 
+        // None running yet: any controller of TunaHome's that Android still has is left over (from
+        // before TunaHome restarted) and would sit there as a dead player 1, so it goes first
+        if (running.isEmpty()) clearGhosts(context)
         val pad = openPad(context, slot)
         if (pad == null) {
             lastProblem = "shell"
@@ -570,6 +573,19 @@ object XboxPad {
         pad.close()
         hidFailed = true
         return null
+    }
+
+    /** All of Android's controllers that TunaHome made. */
+    private fun ourPads(): List<Int> = InputDevice.getDeviceIds().filter { XboxReport.isOurs(InputDevice.getDevice(it)?.name) }
+
+    /** Left-over controllers of TunaHome's ended (the TV's hid tool that made them is stopped). */
+    private fun clearGhosts(context: Context) {
+        if (ourPads().isEmpty()) return
+        Log.i(TAG, "Xbox pad: ${ourPads().size} left-over controller(s) from before; removing them")
+        TvShell.run(context, "pkill -f com.android.commands.hid")
+        val until = SystemClock.uptimeMillis() + 3000
+        while (ourPads().isNotEmpty() && SystemClock.uptimeMillis() < until) Thread.sleep(100)
+        if (ourPads().isNotEmpty()) Log.w(TAG, "Xbox pad: left-over controllers still there")
     }
 
     /** Android's controllers of this name (the ones TunaHome made for that player). */
