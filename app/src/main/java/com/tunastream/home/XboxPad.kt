@@ -319,7 +319,7 @@ object XboxPad {
     }
 
     /** The names of Android's controllers now. */
-    private fun padNames(): Set<String> = InputDevice.getDeviceIds().mapNotNull { InputDevice.getDevice(it)?.name }.toSet()
+    private fun padNames(): Set<String> = InputDevice.getDeviceIds().toList().mapNotNull { id -> InputDevice.getDevice(id)?.name }.toSet()
 
     /**
      * Every 30 seconds, each adapter's player light is set again (harmless): an adapter that
