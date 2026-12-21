@@ -16,6 +16,7 @@ import java.io.InputStreamReader
  *   front <taskId>
  *   keep <topId> <focusId>          -> the first stays on top in sight, the second gets the remote
  *   focusable <taskId> 0|1          -> whether it may take the remote
+ *   focus                           -> "focus <package>": the app whose window has the remote now
  *   quit
  *
  * Android 10 and 11's activity task manager is used directly (a hidden interface, which is why
@@ -54,6 +55,7 @@ object ShellTool {
             "front" -> ok(front(p[1].toInt()))
             "keep" -> keep(p[1].toInt(), p[2].toInt())
             "focusable" -> ok(focusable(p[1].toInt(), p[2] == "1"))
+            "focus" -> "focus ${currentFocus()?.substringAfter(" u0 ", "")?.substringBefore("/")?.takeIf { it.isNotEmpty() } ?: "-"}\nok"
             "ping" -> "ok"
             else -> "error unknown ${p[0]}"
         }

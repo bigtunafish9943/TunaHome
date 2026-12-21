@@ -862,10 +862,15 @@ object TwoUp {
             if (tasks != null) {
                 val ta = tasks.firstOrNull { it.pkg == a }
                 val tb = tasks.firstOrNull { it.pkg == b }
-                // The one with the remote now: the one in front (newest first), except a window
-                // kept in sight on top, which hasn't got it
+                // The one with the remote now: as the TV says, which is what counts; otherwise the
+                // one in front (newest first), except a window kept in sight on top, which hasn't got it
+                val focused = TvControl.focusedPackage(app)
                 val kept = Prefs.of(app).getInt(KEPT, -1)
-                val now = tasks.firstOrNull { (it.pkg == a || it.pkg == b) && it.id != kept }
+                val now = when {
+                    focused != null && focused == a && ta != null -> ta
+                    focused != null && focused == b && tb != null -> tb
+                    else -> tasks.firstOrNull { (it.pkg == a || it.pkg == b) && it.id != kept }
+                }
                 // The other one; if it has closed (or stopped) since, it's opened again in its window
                 val wantSecond = now?.pkg == a || ta == null && tb == null
                 val target = (if (wantSecond) tb else ta)

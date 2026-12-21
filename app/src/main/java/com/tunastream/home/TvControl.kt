@@ -114,6 +114,10 @@ object TvControl {
         return done(answer)
     }
 
+    /** The app whose window has the remote now (as the TV's window manager says), or null. */
+    fun focusedPackage(context: Context): String? =
+        ask(context, "focus")?.firstOrNull { it.startsWith("focus ") }?.removePrefix("focus ")?.trim()?.takeIf { it != "-" }
+
     /** Whether a window may take the remote (one kept on top by [keepOnTop] may not, until this). */
     fun focusable(context: Context, taskId: Int, on: Boolean) = done(ask(context, "focusable $taskId ${if (on) 1 else 0}"))
 
