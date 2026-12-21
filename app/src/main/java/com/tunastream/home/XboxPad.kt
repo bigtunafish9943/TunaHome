@@ -712,7 +712,7 @@ object XboxPad {
         var layoutOk = !r.hid
         var reports = 0
         var firstAt = 0L
-        var first = 
+        var first = ""
         while (!r.stopped) {
             val began = SystemClock.uptimeMillis()
             val n = r.connection.bulkTransfer(r.input, buffer, buffer.size, 1000)
