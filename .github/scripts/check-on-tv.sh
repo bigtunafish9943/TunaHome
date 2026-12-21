@@ -325,8 +325,10 @@ two_pad "Xbox 360 Controller (TunaHome)" quiet &
 two_pad "Xbox 360 Controller (TunaHome 2)" press &
 sleep 4
 adb shell dumpsys input | tr -d '\r' > "$OUT/two-pads.txt"
-n1=$(grep -A12 "Name: Xbox 360 Controller (TunaHome)\$" "$OUT/two-pads.txt" | grep -oE "/dev/input/event[0-9]+" | head -1)
-n2=$(grep -A12 "Name: Xbox 360 Controller (TunaHome 2)" "$OUT/two-pads.txt" | grep -oE "/dev/input/event[0-9]+" | head -1)
+# (Android's device list: "  7: <name>", then its Path a few lines on)
+n1=$(grep -A10 -E "^ +[0-9]+: Xbox 360 Controller \(TunaHome\)\$" "$OUT/two-pads.txt" | grep -oE "/dev/input/event[0-9]+" | head -1)
+n2=$(grep -A10 -E "^ +[0-9]+: Xbox 360 Controller \(TunaHome 2\)\$" "$OUT/two-pads.txt" | grep -oE "/dev/input/event[0-9]+" | head -1)
+[ -z "$n1$n2" ] && grep -n "TunaHome" "$OUT/two-pads.txt" | head -8
 echo "Two pads: player 1 ${n1:-none}, player 2 ${n2:-none}"
 two_check=""
 if [ -n "$n1" ] && [ -n "$n2" ] && [ "$n1" != "$n2" ]; then
