@@ -45,8 +45,13 @@ object XboxPad {
     private val running = java.util.concurrent.ConcurrentHashMap<String, Running>()
     /** TunaReceive has the adapters (a game reads them all). */
     @Volatile private var lent = false
-    /** The devices asked for USB access already (once per plug-in, so it doesn't nag). */
-    private val askedFor = java.util.Collections.synchronizedSet(HashSet<String>())
+    /**
+     * USB access asked for, by device: how many times this plug-in and when last. Asked again
+     * after a "no" or a question that went away (30 seconds on), up to 3 times per plug-in.
+     */
+    private val askedFor = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
+    private const val ASK_AGAIN_MS = 30_000L
+    private const val ASK_MAX = 3
     /** A USB access question is on screen (Android shows one at a time). */
     @Volatile private var asking = false
     @Volatile var lastProblem: String? = null
@@ -101,6 +106,16 @@ object XboxPad {
                             claimTries.remove(it.deviceName)
                         }
                         toldAboutControl = false
+                        // At once, and again once the adapter has settled
+                        main.postDelayed({ check(c) }, 300)
+                        main.postDelayed({ check(c) }, 2000)
+                    }
+                    // The TV woke: every controller looked at now (links that ended while it
+                    // slept replaced, adapters that came back started), not at the next round
+                    Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                        claimTries.clear()
+                        main.removeCallbacks(watchdog)
+                        main.postDelayed(watchdog, 500)
                         main.postDelayed({ check(c) }, 1500)
                     }
                     UsbManager.ACTION_USB_DEVICE_DETACHED -> {
@@ -109,6 +124,11 @@ object XboxPad {
                     }
                     ACTION_PERMISSION -> {
                         asking = false
+                        if (!intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
+                            Log.i(TAG, "Xbox pad: USB access refused; asked again shortly")
+                            android.widget.Toast.makeText(c, R.string.xbox_pad_usb_refused, android.widget.Toast.LENGTH_LONG).show()
+                            main.postDelayed({ check(c) }, ASK_AGAIN_MS + 500)
+                        }
                         // Granted: it starts. Either way, the next adapter's question (if any)
                         check(c)
                     }
@@ -119,6 +139,8 @@ object XboxPad {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
             addAction(ACTION_PERMISSION)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             context.registerReceiver(r, filter, Context.RECEIVER_EXPORTED)
@@ -157,7 +179,7 @@ object XboxPad {
         main.removeCallbacks(stillLent)
         stillLentContext = app
         // After TunaReceive's own tries to take it (up to 8 seconds), so the two never trade it back and forth
-        main.postDelayed(stillLent, 12_000)
+        main.postDelayed(stillLent, 10_000)
     }
 
     private var stillLentContext: Context? = null
@@ -172,7 +194,7 @@ object XboxPad {
                 false
             }
             if (busy) {
-                main.postDelayed(stillLent, 5000)
+                main.postDelayed(stillLent, 3000)
             } else {
                 Log.i(TAG, "Xbox pad: nothing is reading the controller now; TunaHome takes it back")
                 lent = false
@@ -250,7 +272,21 @@ object XboxPad {
         }
         main.postDelayed(watchdog, WATCHDOG_MS)
     }
-    private const val WATCHDOG_MS = 15_000L
+    private const val WATCHDOG_MS = 5_000L
+
+    /**
+     * One look again, soon. Only one is ever waiting (a new one replaces it), so tries from
+     * several places never pile up into many.
+     */
+    private var retryContext: Context? = null
+    private val retry = Runnable { retryContext?.let { check(it) } }
+    private fun retrySoon(context: Context, delayMs: Long) {
+        main.post {
+            retryContext = context.applicationContext
+            main.removeCallbacks(retry)
+            main.postDelayed(retry, delayMs)
+        }
+    }
 
     private fun ensureWatchdog(context: Context) {
         if (watchdogContext != null) return
@@ -268,8 +304,10 @@ object XboxPad {
             if (running.containsKey(device.deviceName)) continue
             if (!usb.hasPermission(device)) {
                 // One question at a time (Android shows one); the answer brings the next
-                if (asking || device.deviceName in askedFor) continue
-                askedFor.add(device.deviceName)
+                if (asking) continue
+                val (times, last) = askedFor[device.deviceName] ?: (0 to 0L)
+                if (times >= ASK_MAX || (times > 0 && SystemClock.uptimeMillis() - last < ASK_AGAIN_MS)) continue
+                askedFor[device.deviceName] = (times + 1) to SystemClock.uptimeMillis()
                 asking = true
                 val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
                 try {
@@ -280,7 +318,7 @@ object XboxPad {
                     Log.w(TAG, "Xbox pad: can't ask for USB access: $e")
                 }
                 // A question never answered (dismissed some other way) doesn't block the next for long
-                main.postDelayed({ asking = false }, 60_000)
+                main.postDelayed({ asking = false }, ASK_AGAIN_MS)
                 continue
             }
             worker.execute {
@@ -438,7 +476,8 @@ object XboxPad {
             // TunaReceive may still be letting go of it: a few more tries
             val tries = (claimTries[device.deviceName] ?: 0) + 1
             claimTries[device.deviceName] = tries
-            if (tries <= 8) main.postDelayed({ check(context) }, 4000)
+            // Every 2 seconds for a minute, then on each watchdog round: never given up on
+            if (tries <= 30) retrySoon(context, 2000)
             return
         }
         claimTries.remove(device.deviceName)
@@ -520,7 +559,7 @@ object XboxPad {
                         // never takes it from an app that has it, and tries again while it's busy.
                         Log.i(TAG, "Xbox pad: the controller's connection ended; looking again shortly")
                         val app = context.applicationContext
-                        main.postDelayed({ check(app) }, 2000)
+                        retrySoon(app, 1000)
                     }
                     break
                 }

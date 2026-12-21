@@ -1289,6 +1289,7 @@
     <string name="tv_control_pairing_only">This TV only offers Wireless debugging with a pairing code, which TunaHome can\'t use yet.</string>
     <string name="tv_control_not_allowed">The TV didn\'t allow it. Select Connect again, tick Always allow from this computer, then OK.</string>
     <string name="xbox_pad_needs_control">Your controller is in Xbox mode, which this TV has no driver for. To use it everywhere, let TunaHome pass it on: TunaHome settings, Control the TV.</string>
+    <string name="xbox_pad_usb_refused">TunaHome needs to use your controller\'s adapter to pass it on. When the TV asks again, tick the box to always allow it, then OK.</string>
     <string name="xbox_pad_ask_again">The TV forgot TunaHome\'s permission to pass your controller on (it does after a week). On the TV\'s question, tick Always allow, then Allow.</string>
     <string name="two_up_app_on">On: %1$s and %2$s</string>
     <string name="two_up_app_off">Off. Start puts both on screen.</string>
