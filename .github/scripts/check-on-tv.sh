@@ -306,6 +306,38 @@ grep -qE "ABS_Z +000000ff" "$OUT/pad-events.txt" && pad_check="$pad_check left-t
 grep -qE "ABS_HAT0X +00000001" "$OUT/pad-events.txt" && pad_check="$pad_check d-pad"
 echo "== What the pad sent Android:"; head -30 "$OUT/pad-events.txt"
 echo "Xbox pad:${pad_check:- NOT recognised}"
+
+# Two adapters at once: two controllers, player 1 and player 2, each its own device to Android,
+# and a press on the second reaches only the second
+two_pad() {
+  {
+    echo "{\"id\":\"1\",\"command\":\"register\",\"name\":\"$1\",\"vid\":\"0x045e\",\"pid\":\"0x028e\",\"bus\":\"usb\",\"descriptor\":[$desc]}"
+    wait_ms 9000
+    if [ "$2" = press ]; then
+      rep '"0x02","0x00","0x08","0x00","0x00","0xff","0xff","0x00","0x00","0xff","0xff","0x00","0x00"'
+      wait_ms 300
+      rep '"0x00","0x00","0x08","0x00","0x00","0xff","0xff","0x00","0x00","0xff","0xff","0x00","0x00"'
+    fi
+    wait_ms 4000
+  } | timeout 25 adb shell hid - > /dev/null 2>&1
+}
+two_pad "Xbox 360 Controller (TunaHome)" quiet &
+two_pad "Xbox 360 Controller (TunaHome 2)" press &
+sleep 4
+adb shell dumpsys input | tr -d '\r' > "$OUT/two-pads.txt"
+n1=$(grep -A12 "Name: Xbox 360 Controller (TunaHome)\$" "$OUT/two-pads.txt" | grep -oE "/dev/input/event[0-9]+" | head -1)
+n2=$(grep -A12 "Name: Xbox 360 Controller (TunaHome 2)" "$OUT/two-pads.txt" | grep -oE "/dev/input/event[0-9]+" | head -1)
+echo "Two pads: player 1 ${n1:-none}, player 2 ${n2:-none}"
+two_check=""
+if [ -n "$n1" ] && [ -n "$n2" ] && [ "$n1" != "$n2" ]; then
+  two_check="two-devices"
+  adb shell "timeout 8 getevent -l $n2" 2>/dev/null | tr -d '\r' > "$OUT/two-pads-2.txt" &
+  adb shell "timeout 8 getevent -l $n1" 2>/dev/null | tr -d '\r' > "$OUT/two-pads-1.txt" &
+fi
+wait
+[ -n "$two_check" ] && grep -qE "(BTN_EAST|BTN_B) +DOWN" "$OUT/two-pads-2.txt" && two_check="$two_check second-press"
+[ -n "$two_check" ] && ! grep -qE "BTN_" "$OUT/two-pads-1.txt" && two_check="$two_check first-quiet"
+echo "Two Xbox pads:${two_check:- NOT working}"
 adb shell settings put global enable_freeform_support 0
 adb shell settings put global force_resizable_activities 0
 
@@ -358,6 +390,12 @@ for want in xbox-layout gamepad triggers A-press stick left-trigger d-pad; do
   case " $pad_check " in
     *" $want "*) ;;
     *) echo "Xbox pad: $want did NOT work"; problems=1 ;;
+  esac
+done
+for want in two-devices second-press first-quiet; do
+  case " $two_check " in
+    *" $want "*) ;;
+    *) echo "Two Xbox pads: $want did NOT work"; problems=1 ;;
   esac
 done
 case "$helper_check" in

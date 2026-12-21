@@ -101,4 +101,13 @@ class XboxReportTest {
         val report = XboxReport.reportJson(XboxReport.hidReport(xbox(b3 = 0x10)))
         assertEquals("{\"id\":\"1\",\"command\":\"report\",\"report\":[\"0x01\",\"0x00\",\"0x08\",\"0x00\",\"0x00\",\"0xff\",\"0xff\",\"0x00\",\"0x00\",\"0xff\",\"0xff\",\"0x00\",\"0x00\"]}", report)
     }
+
+    @Test fun eachPlayerHasItsOwnController() {
+        assertEquals("Xbox 360 Controller (TunaHome)", XboxReport.nameFor(0))
+        assertEquals("Xbox 360 Controller (TunaHome 2)", XboxReport.nameFor(1))
+        assertEquals("Xbox 360 Controller (TunaHome 4)", XboxReport.nameFor(3))
+        for (slot in 0 until 4) assertTrue(XboxReport.isOurs(XboxReport.nameFor(slot)))
+        assertTrue(!XboxReport.isOurs("Xbox 360 Controller"))
+        assertTrue(XboxReport.registerJson(XboxReport.nameFor(1)).contains("\"name\":\"Xbox 360 Controller (TunaHome 2)\""))
+    }
 }

@@ -31,10 +31,16 @@ object XboxReport {
         0xC0,
     )
 
+    /** The name of player [slot]'s controller (0 = the first: plain [NAME]). */
+    fun nameFor(slot: Int) = if (slot == 0) NAME else NAME.removeSuffix(")") + " ${slot + 1})"
+
+    /** Whether Android's controller of this name is one TunaHome made. */
+    fun isOurs(name: String?) = name != null && name.startsWith(NAME.removeSuffix(")"))
+
     /** The `hid` tool's command that makes the controller. */
-    fun registerJson(): String {
+    fun registerJson(name: String = NAME): String {
         val descriptor = DESCRIPTOR.joinToString(",") { hex(it) }
-        return "{\"id\":\"1\",\"command\":\"register\",\"name\":\"$NAME\"," +
+        return "{\"id\":\"1\",\"command\":\"register\",\"name\":\"$name\"," +
             "\"vid\":\"0x045e\",\"pid\":\"0x028e\",\"bus\":\"usb\",\"descriptor\":[$descriptor]}"
     }
 
