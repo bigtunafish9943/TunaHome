@@ -576,8 +576,9 @@ if [ -n "${app2:-}" ]; then
   echo "  focus: $(focus_on)"; adb logcat -d -s TunaHome:I | grep -E "kept in sight|keep:" | tail -2 | sed 's/^/  /'
   top=$(top_window); f=$(focus_on)
   shot 31b-scenario-corner-remote-on-big 1
-  [ "$top" = "$app2" ] && echo "$f" | grep -q "$app1" && scen "corner: remote to the big one, the corner one still in sight" ok \
-    || scen "corner: remote to the big one, the corner one still in sight" "on top: $top; $f"
+  # The remote must be the big one's; the corner one staying in sight too is what the TV allows
+  echo "$f" | grep -q "$app1" && scen "corner: remote to the big one" ok || scen "corner: remote to the big one" "on top: $top; $f"
+  [ "$top" = "$app2" ] && echo "  (the corner one stayed in sight)" || echo "  (this TV puts the window with the remote on top: the corner one went behind)"
   two switch 6
   top=$(top_window); f=$(focus_on)
   [ "$top" = "$app2" ] && echo "$f" | grep -q "$app2" && scen "corner: remote back to the corner one" ok \

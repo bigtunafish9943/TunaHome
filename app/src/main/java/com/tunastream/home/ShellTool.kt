@@ -151,18 +151,47 @@ object ShellTool {
     /** [top] stays on top, where it can be seen, and [focus] (under it) gets the remote. */
     private fun keep(top: Int, focus: Int): String {
         val t = token(top)
+        val pkg = packageOf(focus)
         front(focus)
         transaction { wct, c, tc -> c.getMethod("setFocusable", tc, Boolean::class.javaPrimitiveType!!).invoke(wct, t, false) }
         // Back on top: by the organizer where it allows it, otherwise as a window brought forward
         // (which, as it may no longer take the remote, leaves the remote where it is)
-        return try {
+        val how = try {
             transaction { wct, c, tc -> c.getMethod("reorder", tc, Boolean::class.javaPrimitiveType!!).invoke(wct, t, true) }
-            "ok"
+            null
         } catch (e: Throwable) {
             val cause = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
             setMode(top, 5, true)
-            "ok raised (${cause.javaClass.simpleName})"
-        }.let { if (it == "ok") it else "${it.substringAfter("ok ")}\nok" }
+            "raised (${cause.javaClass.simpleName})"
+        }
+        // Where the remote really is: some TVs give it to whatever window is on top, whatever the
+        // organizer says. Then this is undone (the caller brings the other forward instead), so
+        // the remote always ends up where it was sent.
+        var f: String? = null
+        for (i in 0 until 8) {
+            Thread.sleep(150)
+            f = currentFocus()
+            if (pkg != null && f != null && !f.contains("$pkg/")) break
+        }
+        if (pkg != null && f != null && !f.contains("$pkg/")) {
+            transaction { wct, c, tc -> c.getMethod("setFocusable", tc, Boolean::class.javaPrimitiveType!!).invoke(wct, t, true) }
+            return "error the remote stayed with the window on top (${f.substringAfter("u0 ").substringBefore("/")})"
+        }
+        return if (how == null) "ok" else "$how\nok"
+    }
+
+    private fun packageOf(taskId: Int): String? = rawTasks().firstOrNull { it.javaClass.getField("taskId").getInt(it) == taskId }?.let {
+        ((it.javaClass.getField("baseActivity").get(it) ?: it.javaClass.getField("topActivity").get(it)) as? android.content.ComponentName)?.packageName
+    }
+
+    /** The window with the remote now, as the window manager says ("Window{... u0 pkg/activity}"). */
+    private fun currentFocus(): String? = try {
+        val p = ProcessBuilder("dumpsys", "window", "displays").redirectErrorStream(true).start()
+        val line = p.inputStream.bufferedReader().useLines { lines -> lines.firstOrNull { it.contains("mCurrentFocus=") } }
+        p.destroy()
+        line?.trim()
+    } catch (e: Exception) {
+        null
     }
 }
 
