@@ -668,6 +668,11 @@ if [ -n "${app2:-}" ]; then
   echo "$said" | grep -q "✓ The TV's debugging connection answers" && scen "self-test: connection" ok || scen "self-test: connection" "$(echo "$said" | grep -oE '[✓✗][^&|]*' | head -4 | paste -sd';')"
   echo "$said" | grep -q "✓ The TV makes the controller TunaHome hands it" && scen "self-test: the TV makes a controller" ok || scen "self-test: the TV makes a controller" "not shown"
   echo "$said" | grep -q "✓ The window helper for Two at once answers" && scen "self-test: window helper" ok || scen "self-test: window helper" "not shown"
+  # USB access without a question: the TV's USB service answers the helper as the shell (no
+  # adapters on the emulator, so none to give access to, but the way there must work)
+  uid=$(adb shell dumpsys package $PKG | tr -d '\r' | grep -oE "userId=[0-9]+" | head -1 | cut -d= -f2)
+  grant=$(helper "usb-grant $PKG $uid" | tail -1)
+  [ "$grant" = ok ] && scen "USB access through the TV" ok || scen "USB access through the TV" "$grant" strict
   key KEYCODE_BACK; key KEYCODE_BACK
 
   adb shell "pkill -f test-adbd" > /dev/null 2>&1 || true
