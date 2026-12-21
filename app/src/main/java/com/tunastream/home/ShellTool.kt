@@ -174,8 +174,20 @@ object ShellTool {
             if (pkg != null && f != null && !f.contains("$pkg/")) break
         }
         if (pkg != null && f != null && !f.contains("$pkg/")) {
-            transaction { wct, c, tc -> c.getMethod("setFocusable", tc, Boolean::class.javaPrimitiveType!!).invoke(wct, t, true) }
-            return "error the remote stayed with the window on top (${f.substringAfter("u0 ").substringBefore("/")})"
+            // Undone: the corner one may take the remote again, and the other goes on top by the
+            // organizer (Android takes it as focused already, so bringing it forward the usual
+            // way would do nothing), where it has the remote
+            val ft = token(focus)
+            transaction { wct, c, tc ->
+                c.getMethod("setFocusable", tc, Boolean::class.javaPrimitiveType!!).invoke(wct, t, true)
+                c.getMethod("reorder", tc, Boolean::class.javaPrimitiveType!!).invoke(wct, ft, true)
+            }
+            try {
+                front(focus)
+            } catch (e: Throwable) {
+                // On top already, which is what counts
+            }
+            return "error the remote stayed with the window on top (${f.substringAfter("u0 ").substringBefore("/")}); the other brought forward instead"
         }
         return if (how == null) "ok" else "$how\nok"
     }
