@@ -73,6 +73,39 @@ object XboxPad {
         return false
     }
 
+    /**
+     * An 8BitDo controller in its own mode (a HID gamepad: the Ultimate 2 Wireless's Android
+     * mode, 2dc8:6012, and the Ultimate 2, 2dc8:6013, as it starts). Run by TunaHome only when
+     * Android doesn't make a controller of it itself; one whose reports turned out not to be in
+     * 8BitDo's layout is left alone until it's plugged in again.
+     */
+    fun isEightBitDoHid(device: UsbDevice): Boolean {
+        if (device.vendorId != 0x2dc8 || device.productId !in EIGHTBITDO_HID) return false
+        if (device.deviceName in rejectedHid) return false
+        return hidInterface(device) != null
+    }
+    private val EIGHTBITDO_HID = setOf(0x6012, 0x6013)
+    private val rejectedHid = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** What a device's reports were, when they weren't in 8BitDo's layout (for the Controller page). */
+    @Volatile var unknownReport: String? = null
+        private set
+
+    private fun hidInterface(device: UsbDevice): UsbInterface? {
+        for (i in 0 until device.interfaceCount) {
+            val f = device.getInterface(i)
+            if (f.interfaceClass != UsbConstants.USB_CLASS_HID) continue
+            for (e in 0 until f.endpointCount) {
+                val ep = f.getEndpoint(e)
+                if (ep.direction == UsbConstants.USB_DIR_IN && ep.type == UsbConstants.USB_ENDPOINT_XFER_INT) return f
+            }
+        }
+        return null
+    }
+
+    /** A controller TunaHome runs: in Xbox mode, or an 8BitDo in its own mode. */
+    private fun ours(device: UsbDevice) = isXboxMode(device) || isEightBitDoHid(device)
+
     /** Android already runs it as a controller (its own driver): nothing to do. */
     private fun androidHasIt(device: UsbDevice): Boolean = InputDevice.getDeviceIds().any { id ->
         val d = InputDevice.getDevice(id) ?: return@any false
@@ -85,7 +118,7 @@ object XboxPad {
     fun wantedAll(context: Context): List<UsbDevice> {
         val usb = context.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return emptyList()
         return try {
-            usb.deviceList.values.filter { isXboxMode(it) && !androidHasIt(it) }.sortedBy { it.deviceName }
+            usb.deviceList.values.filter { ours(it) && !androidHasIt(it) }.sortedBy { it.deviceName }
         } catch (e: Exception) {
             emptyList()
         }
@@ -107,6 +140,7 @@ object XboxPad {
                         intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)?.let {
                             askedFor.remove(it.deviceName)
                             grantTried.remove(it.deviceName)
+                            rejectedHid.remove(it.deviceName)
                             main.post { toldStuck.remove(it.deviceName) }
                             claimTries.remove(it.deviceName)
                         }
@@ -237,6 +271,12 @@ object XboxPad {
                     connection.releaseInterface(f)
                     return false
                 }
+            }
+            // An 8BitDo in its own mode: a game that took it holds it (TunaReceive takes it
+            // from Android's driver, and gives it back after with word to TunaHome)
+            hidInterface(device)?.let { f ->
+                if (!connection.claimInterface(f, false)) return true
+                connection.releaseInterface(f)
             }
             return false
         } finally {
@@ -458,7 +498,7 @@ object XboxPad {
         } catch (e: Exception) {
             emptyList()
         }
-        val all = devices.filter { isXboxMode(it) }
+        val all = devices.filter { ours(it) }
         if (all.isEmpty()) {
             return if (devices.any { it.vendorId == 0x2dc8 }) State.ANDROID_RUNS_IT else State.NONE
         }
@@ -527,7 +567,9 @@ object XboxPad {
     // ------------------------------------------------------------------ reading the controller
 
     private class Running(val device: UsbDevice, val connection: UsbDeviceConnection, val iface: UsbInterface,
-                          val input: UsbEndpoint, val output: UsbEndpoint?, val slot: Int) {
+                          val input: UsbEndpoint, val output: UsbEndpoint?, val slot: Int,
+                          /** An 8BitDo in its own mode (HID reports, translated), not Xbox mode. */
+                          val hid: Boolean = false) {
         @Volatile var stopped = false
         var pad: TvShell.Stream? = null
         var thread: Thread? = null
@@ -578,8 +620,12 @@ object XboxPad {
                 break
             }
         }
-        // A plain claim: never taken from another app (TunaReceive in a game) that has it
-        if (iface == null || !connection.claimInterface(iface, false)) {
+        val hid = iface == null && isEightBitDoHid(device)
+        if (hid) iface = hidInterface(device)
+        // Xbox mode: a plain claim, never taken from another app (TunaReceive in a game) that has
+        // it. An 8BitDo in its own mode: taken from Android's driver (which makes nothing of it),
+        // only while no game has it (TunaReceive asks TunaHome to let go before it takes it)
+        if (iface == null || lent || !connection.claimInterface(iface, hid)) {
             Log.w(TAG, "Xbox pad: couldn't take the controller (something else has it)")
             connection.close()
             // TunaReceive may still be letting go of it: a few more tries
@@ -597,16 +643,20 @@ object XboxPad {
             if (e.direction == UsbConstants.USB_DIR_IN && input == null) input = e
             if (e.direction == UsbConstants.USB_DIR_OUT && output == null) output = e
         }
+        // (In its own mode the Xbox commands below mean nothing to it: no light, no heartbeat)
+        if (hid) output = null
         if (input == null) {
             connection.releaseInterface(iface)
             connection.close()
             return
         }
-        val r = Running(device, connection, iface, input, output, slot)
-        // Windows' and Linux's Xbox 360 drivers send this when a controller starts; some adapters
-        // (8BitDo's among them) say nothing until it arrives
-        val dummy = ByteArray(20)
-        connection.controlTransfer(UsbConstants.USB_DIR_IN or UsbConstants.USB_TYPE_VENDOR or 0x01, 0x01, 0x100, 0, dummy, dummy.size, 100)
+        val r = Running(device, connection, iface, input, output, slot, hid)
+        if (!hid) {
+            // Windows' and Linux's Xbox 360 drivers send this when a controller starts; some adapters
+            // (8BitDo's among them) say nothing until it arrives
+            val dummy = ByteArray(20)
+            connection.controlTransfer(UsbConstants.USB_DIR_IN or UsbConstants.USB_TYPE_VENDOR or 0x01, 0x01, 0x100, 0, dummy, dummy.size, 100)
+        }
         // Its player's light (1 to 4); whether it takes it says whether heartbeats can be judged
         val lightTaken = output?.let { connection.bulkTransfer(it, byteArrayOf(0x01, 0x03, (0x06 + slot).toByte()), 3, 300) >= 0 } == true
         r.beatOk = lightTaken
@@ -652,12 +702,17 @@ object XboxPad {
         r.thread = thread
         running[device.deviceName] = r
         thread.start()
-        Log.i(TAG, "Xbox pad: ${device.productName ?: device.deviceName} in Xbox mode now works as an Xbox 360 controller (player ${slot + 1})")
+        Log.i(TAG, "Xbox pad: ${device.productName ?: device.deviceName} ${if (hid) "in its own mode" else "in Xbox mode"} now works as an Xbox 360 controller (player ${slot + 1})")
     }
 
     private fun readLoop(context: Context, r: Running) {
         val buffer = ByteArray(64)
         var last: ByteArray? = null
+        // An 8BitDo in its own mode: its reports must be in 8BitDo's layout (checked on one at rest)
+        var layoutOk = !r.hid
+        var reports = 0
+        var firstAt = 0L
+        var first = 
         while (!r.stopped) {
             val began = SystemClock.uptimeMillis()
             val n = r.connection.bulkTransfer(r.input, buffer, buffer.size, 1000)
@@ -676,10 +731,37 @@ object XboxPad {
                 }
                 continue
             }
-            // Input reports: type 0, 20 bytes
-            if (n < 14 || buffer[0].toInt() != 0x00 || buffer[1].toInt() != 0x14) continue
+            val x360: ByteArray
+            if (r.hid) {
+                if (!layoutOk) {
+                    reports++
+                    if (reports == 1) {
+                        firstAt = SystemClock.uptimeMillis()
+                        first = buffer.take(minOf(n, 20)).joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it.toInt() and 0xff) }
+                        Log.i(TAG, "Xbox pad: ${r.device.productName} (%04x) first report $first".format(r.device.productId))
+                    }
+                    if (XboxReport.eightBitDoAtRest(buffer, n)) {
+                        layoutOk = true
+                    } else {
+                        if (reports >= 40 && SystemClock.uptimeMillis() - firstAt > 5000) {
+                            // Five seconds and not one report in this layout: left alone, and what it
+                            // sends kept for the Controller page, to be read and added
+                            Log.w(TAG, "Xbox pad: ${r.device.productName} doesn't send 8BitDo's layout; leaving it")
+                            rejectedHid.add(r.device.deviceName)
+                            unknownReport = "%04x:%04x, %d bytes: %s".format(java.util.Locale.ROOT, r.device.vendorId, r.device.productId, n, first)
+                            break
+                        }
+                        continue
+                    }
+                }
+                x360 = XboxReport.fromEightBitDo(buffer, n) ?: continue
+            } else {
+                // Input reports: type 0, 20 bytes
+                if (n < 14 || buffer[0].toInt() != 0x00 || buffer[1].toInt() != 0x14) continue
+                x360 = buffer
+            }
             lastInputAt = SystemClock.uptimeMillis()
-            val report = XboxReport.hidReport(buffer)
+            val report = XboxReport.hidReport(x360)
             if (last != null && report.contentEquals(last)) continue
             last = report
             val pad = r.pad

@@ -1339,6 +1339,8 @@
     <string name="controller_problem_fix">Fix it</string>
     <string name="controller_problem_page">Controller page</string>
     <string name="controller_problem_later">Not now</string>
+    <string name="controller_unknown">A controller TunaHome doesn\'t know yet</string>
+    <string name="controller_unknown_summary">It sends: %1$s. Send a photo of this to whoever maintains TunaHome; it then gets added.</string>
     <string name="controller_several">%1$d controllers</string>
     <string name="controller_pad_failed">%1$s in Xbox mode: the TV didn\'t make the controller for Android. Select this to start it again.</string>
     <string name="controller_starting">%1$s in Xbox mode: starting…</string>

@@ -109,6 +109,8 @@ class ControllerActivity : BaseActivity() {
             null -> R.string.controller_checking
             else -> R.string.controller_control_off
         })) { TvControlActivity.open(this) }
+        // A controller whose reports TunaHome doesn't know yet: what it sends, to be added
+        XboxPad.unknownReport?.let { row(getString(R.string.controller_unknown), getString(R.string.controller_unknown_summary, it)) {} }
         row(getString(R.string.controller_modes), getString(R.string.controller_modes_summary)) {}
         (rows.getOrNull(focusIndex) ?: rows.firstOrNull())?.requestFocus()
     }
