@@ -801,20 +801,13 @@ object TwoUp {
     private fun area(context: Context, t: TvControl.Task): Rect = if (t.mode == TvControl.WINDOW) t.bounds else screen(context)
 
     /**
-     * The remote to [target]. A smaller window over it (the corner one) stays on top, in sight,
-     * instead of going behind it: it's only made one that doesn't take the remote.
+     * The remote to [target], which comes to the front. (Keeping a smaller window over it in
+     * sight, without the remote, was tried: Android 11 gives the remote back to the window on
+     * top after a moment, so the remote would stay where it was. The remote going where it's
+     * sent comes first.)
      */
+    @Suppress("UNUSED_PARAMETER")
     private fun giveRemote(context: Context, target: TvControl.Task, other: TvControl.Task?) {
-        if (other != null) {
-            val t = area(context, target)
-            val o = area(context, other)
-            val smallerOver = Rect.intersects(t, o) && o.width() * o.height() < t.width() * t.height()
-            if (smallerOver && TvControl.keepOnTop(context, other.id, target.id)) {
-                Log.i(TAG, "Two at once: ${other.pkg} kept in sight on top")
-                Prefs.of(context).edit().putInt(KEPT, other.id).apply()
-                return
-            }
-        }
         Prefs.of(context).edit().remove(KEPT).apply()
         TvControl.focusable(context, target.id, true)
         TvControl.front(context, target.id)

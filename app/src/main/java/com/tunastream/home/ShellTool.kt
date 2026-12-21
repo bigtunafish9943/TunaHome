@@ -112,6 +112,14 @@ object ShellTool {
 
     private fun front(taskId: Int): Boolean {
         method("setFocusedTask", Int::class.javaPrimitiveType!!).invoke(service, taskId)
+        // On top as well: Android skips the above for an app it counts as focused already,
+        // while another window is on top of it with the remote
+        try {
+            val t = token(taskId)
+            transaction { wct, c, tc -> c.getMethod("reorder", tc, Boolean::class.javaPrimitiveType!!).invoke(wct, t, true) }
+        } catch (e: Throwable) {
+            // Not on this TV: brought forward as above
+        }
         return true
     }
 

@@ -603,7 +603,7 @@ if [ -n "${app2:-}" ]; then
   shot 31b-scenario-corner-remote-on-big 1
   # The remote must be the big one's; the corner one staying in sight too is what the TV allows
   echo "$f" | grep -q "$app1" && scen "corner: remote to the big one" ok || scen "corner: remote to the big one" "on top: $top; $f"
-  [ "$top" = "$app2" ] && echo "  (the corner one stayed in sight)" || echo "  (this TV puts the window with the remote on top: the corner one went behind)"
+  [ "$top" = "$app1" ] && scen "corner: the one with the remote in front" ok || scen "corner: the one with the remote in front" "on top: $top"
   two switch 6
   top=$(top_window); f=$(focus_on)
   [ "$top" = "$app2" ] && echo "$f" | grep -q "$app2" && scen "corner: remote back to the corner one" ok \
