@@ -344,9 +344,11 @@ echo "Two Xbox pads:${two_check:- NOT working}"
 # A controller left over from before TunaHome restarted is removed by what TunaHome runs for it
 { echo "{\"id\":\"1\",\"command\":\"register\",\"name\":\"Xbox 360 Controller (TunaHome)\",\"vid\":\"0x045e\",\"pid\":\"0x028e\",\"bus\":\"usb\",\"descriptor\":[$desc]}"; sleep 40; } | timeout 45 adb shell hid - > /dev/null 2>&1 &
 ghost_feed=$!
-sleep 4
 ghost_check=""
-adb shell dumpsys input | tr -d '\r' | grep -qE "^ +[0-9]+: Xbox 360 Controller \(TunaHome\)\$" && ghost_check="left-over"
+for i in $(seq 1 24); do
+  sleep 0.5
+  adb shell dumpsys input | tr -d '\r' | grep -qE "^ +[0-9]+: Xbox 360 Controller \(TunaHome\)\$" && { ghost_check="left-over"; break; }
+done
 adb shell pkill -f com.android.commands.hid
 sleep 2
 adb shell dumpsys input | tr -d '\r' | grep -qE "^ +[0-9]+: Xbox 360 Controller \(TunaHome" || ghost_check="$ghost_check removed"
@@ -354,12 +356,14 @@ kill $ghost_feed 2>/dev/null; wait $ghost_feed 2>/dev/null
 echo "Left-over controller:${ghost_check:- NOT made}"
 
 # When TunaHome ends a controller (its input to the hid tool ends), Android loses it: no ghost
-{ echo "{\"id\":\"1\",\"command\":\"register\",\"name\":\"Xbox 360 Controller (TunaHome 3)\",\"vid\":\"0x045e\",\"pid\":\"0x028e\",\"bus\":\"usb\",\"descriptor\":[$desc]}"; sleep 6; } | timeout 30 adb shell hid - > /dev/null 2>&1 &
+{ echo "{\"id\":\"1\",\"command\":\"register\",\"name\":\"Xbox 360 Controller (TunaHome 3)\",\"vid\":\"0x045e\",\"pid\":\"0x028e\",\"bus\":\"usb\",\"descriptor\":[$desc]}"; sleep 7; } | timeout 30 adb shell hid - > /dev/null 2>&1 &
 end_feed=$!
-sleep 4
 end_check=""
-adb shell dumpsys input | tr -d '\r' | grep -qE "^ +[0-9]+: Xbox 360 Controller \(TunaHome 3\)\$" && end_check="made"
-sleep 6
+for i in $(seq 1 10); do
+  sleep 0.5
+  adb shell dumpsys input | tr -d '\r' | grep -qE "^ +[0-9]+: Xbox 360 Controller \(TunaHome 3\)\$" && { end_check="made"; break; }
+done
+sleep 8
 adb shell dumpsys input | tr -d '\r' | grep -qE "^ +[0-9]+: Xbox 360 Controller \(TunaHome 3\)\$" || end_check="$end_check gone"
 wait $end_feed 2>/dev/null
 echo "Ended controller:${end_check:- NOT made}"
