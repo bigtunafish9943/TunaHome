@@ -746,25 +746,13 @@ if [ -n "${app2:-}" ]; then
     scenarios_failed=1
   fi
 
-  # 12. Stopped (on purpose here) while only the Home button service was running, no screen: the
-  # reason is still on file afterwards. Last, as it leaves a stop in the log.
+  # 12. Stopped (on purpose here) while running with no screen at all, started by a controller's
+  # message: the reason is still on file afterwards. Last, as it leaves a stop in the log.
   adb shell input keyevent KEYCODE_HOME; sleep 2
-  adb shell am force-stop "$PKG"
-  # Off, then on again (Android takes a stopped app's service off its list a moment later)
-  sleep 3
-  adb shell settings delete secure enabled_accessibility_services > /dev/null
-  adb shell settings put secure accessibility_enabled 0; sleep 3
-  adb shell settings put secure enabled_accessibility_services "$PKG/$PKG.HomeButtonService"
-  adb shell settings put secure accessibility_enabled 1
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    [ -n "$(adb shell pidof $PKG | tr -d '\r')" ] && break
-    sleep 2
-  done
-  sleep 4
+  adb shell am force-stop "$PKG"; sleep 3
+  adb shell am broadcast --include-stopped-packages -n "$PKG/.XboxPadReceiver" -a "$PKG.CONTROLLER_TAKE_BACK" > /dev/null; sleep 3
   if [ -z "$(adb shell pidof $PKG | tr -d '\r')" ]; then
-    echo "SCENARIO skipped: a stop with no screen open is on file (the service didn't start by itself)"; scenarios_skipped=$((scenarios_skipped + 1))
-    echo "    services on: $(adb shell settings get secure enabled_accessibility_services | tr -d '\r')"
-    adb logcat -d | grep -iE "AccessibilityManager|$PKG" | tail -8 | cut -c1-220 | sed 's/^/    /'
+    echo "SCENARIO FAILED: a stop with no screen open is on file: TunaHome didn't start for the message"; scenarios_failed=1
   else
     screens=$(adb shell dumpsys activity activities | tr -d '\r' | grep -cE "\* Hist .*$PKG/")
     adb logcat -c || true
