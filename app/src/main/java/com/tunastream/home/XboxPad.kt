@@ -75,8 +75,7 @@ object XboxPad {
 
     /**
      * An 8BitDo controller in its own mode (a HID gamepad: the Ultimate 2 Wireless's Android
-     * mode, 2dc8:6012, and the Ultimate 2, 2dc8:6013, as it starts). Run by TunaHome only when
-     * Android doesn't make a controller of it itself; one whose reports turned out not to be in
+     * mode, 2dc8:6012). Run by TunaHome only when Android doesn't make a controller of it itself; one whose reports turned out not to be in
      * 8BitDo's layout is left alone until it's plugged in again.
      */
     fun isEightBitDoHid(device: UsbDevice): Boolean {
@@ -84,14 +83,13 @@ object XboxPad {
         if (device.deviceName in rejectedHid) return false
         return hidInterface(device) != null
     }
-    private val EIGHTBITDO_HID = setOf(0x6012, 0x6013)
+    private val EIGHTBITDO_HID = setOf(0x6012)
 
     /**
-     * Models TunaHome always runs itself, whatever Android lists for them: Android's own driver
-     * may list the 8BitDo Ultimate 2's adapter (2dc8:6013) as a device, yet nothing it does
-     * reaches the TV. (Taking it from Android's driver removes that listing.)
+     * An 8BitDo 2.4G adapter with no controller connected to it (the controller off, or not
+     * paired with this adapter): it shows up as 2dc8:6013 until one connects. Not a controller.
      */
-    private val ALWAYS_OURS = mapOf(0x2dc8 to setOf(0x6013))
+    fun isWaitingAdapter(device: UsbDevice) = device.vendorId == 0x2dc8 && device.productId == 0x6013
 
     /**
      * Each 8BitDo (or Xbox-mode) controller plugged in, and what's happening to it, one line
@@ -111,6 +109,7 @@ object XboxPad {
             val status = when {
                 r != null -> context.getString(R.string.controller_device_player, r.slot + 1,
                     context.getString(if (r.hid) R.string.controller_device_own_mode else R.string.controller_device_xbox_mode))
+                isWaitingAdapter(d) -> context.getString(R.string.controller_device_waiting)
                 d.deviceName in rejectedHid -> context.getString(R.string.controller_device_unknown)
                 !isXboxMode(d) && !isEightBitDoHid(d) -> context.getString(R.string.controller_device_not_a_pad)
                 androidHasIt(d) -> context.getString(R.string.controller_device_android)
@@ -145,8 +144,7 @@ object XboxPad {
     private fun ours(device: UsbDevice) = isXboxMode(device) || isEightBitDoHid(device)
 
     /** Android already runs it as a controller (its own driver): nothing to do. */
-    private fun androidHasIt(device: UsbDevice): Boolean = device.productId !in ALWAYS_OURS.getOrElse(device.vendorId) { emptySet() } &&
-        InputDevice.getDeviceIds().any { id ->
+    private fun androidHasIt(device: UsbDevice): Boolean = InputDevice.getDeviceIds().any { id ->
         val d = InputDevice.getDevice(id) ?: return@any false
         val pad = (d.sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
             (d.sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK

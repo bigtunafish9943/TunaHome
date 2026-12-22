@@ -17,8 +17,7 @@ import java.io.InputStreamReader
  *   keep <topId> <focusId>          -> the first stays on top in sight, the second gets the remote
  *   focusable <taskId> 0|1          -> whether it may take the remote
  *   focus                           -> "focus <package>": the app whose window has the remote now
- *   usb-grant <package> <uid>       -> each controller adapter in Xbox mode (or an 8BitDo in its own
- *                                      mode): the app may always use
+ *   usb-grant <package> <uid>       -> each controller adapter in Xbox mode: the app may always use
  *                                      it, and is its app ("granted <n>" lines, then ok)
  *   quit
  *
@@ -228,9 +227,7 @@ object ShellTool {
                 val f = device.getInterface(it)
                 f.interfaceClass == 255 && f.interfaceSubclass == 93 && f.interfaceProtocol == 1
             }
-            // (and an 8BitDo in its own mode, which TunaHome also runs when Android doesn't)
-            val eightBitDo = device.vendorId == 0x2dc8 && (device.productId == 0x6012 || device.productId == 0x6013)
-            if (!xbox && !eightBitDo) continue
+            if (!xbox) continue
             usb.javaClass.getMethod("grantDevicePermission", android.hardware.usb.UsbDevice::class.java, Int::class.javaPrimitiveType)
                 .invoke(usb, device, uid)
             try {

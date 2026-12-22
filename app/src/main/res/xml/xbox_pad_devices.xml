@@ -2,7 +2,4 @@
 <!-- Wired Xbox 360 controllers and adapters in their Xbox mode (8BitDo's 2.4G adapter among them) -->
 <resources>
     <usb-device class="255" subclass="93" protocol="1" />
-    <!-- 8BitDo Ultimate 2 Wireless (Android mode) and Ultimate 2, in their own mode -->
-    <usb-device vendor-id="11720" product-id="24594" />
-    <usb-device vendor-id="11720" product-id="24595" />
 </resources>

@@ -1345,6 +1345,7 @@
     <string name="controller_device_player">Working everywhere as player %1$d, through TunaHome (%2$s)</string>
     <string name="controller_device_xbox_mode">Xbox mode</string>
     <string name="controller_device_own_mode">its own mode</string>
+    <string name="controller_device_waiting">An 8BitDo adapter with no controller connected. If its controller is on and still not connected, pair them: press the adapter\'s pair button, then hold the controller\'s pair button for 3 seconds, until both lights settle.</string>
     <string name="controller_device_unknown">Its reports aren\'t in a layout TunaHome knows yet (see below)</string>
     <string name="controller_device_not_a_pad">Not a mode TunaHome runs: turn the controller on holding X, then Home, for Xbox mode</string>
     <string name="controller_device_android">Android runs it itself</string>
