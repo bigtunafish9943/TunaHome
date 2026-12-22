@@ -85,29 +85,68 @@ object XboxPad {
         return hidInterface(device) != null
     }
     private val EIGHTBITDO_HID = setOf(0x6012, 0x6013)
+
+    /**
+     * Models TunaHome always runs itself, whatever Android lists for them: Android's own driver
+     * may list the 8BitDo Ultimate 2's adapter (2dc8:6013) as a device, yet nothing it does
+     * reaches the TV. (Taking it from Android's driver removes that listing.)
+     */
+    private val ALWAYS_OURS = mapOf(0x2dc8 to setOf(0x6013))
+
+    /**
+     * Each 8BitDo (or Xbox-mode) controller plugged in, and what's happening to it, one line
+     * each, for the Controller page: so with two plugged in, it's plain which one is what.
+     */
+    fun describe(context: Context): List<Pair<String, String>> {
+        val usb = context.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return emptyList()
+        val devices = try {
+            usb.deviceList.values.filter { it.vendorId == 0x2dc8 || isXboxMode(it) }.sortedBy { it.deviceName }
+        } catch (e: Exception) {
+            return emptyList()
+        }
+        return devices.map { d ->
+            val title = context.getString(R.string.controller_device, d.productName ?: context.getString(R.string.controller_adapter),
+                String.format(java.util.Locale.ROOT, "%04x:%04x", d.vendorId, d.productId))
+            val r = running[d.deviceName]
+            val status = when {
+                r != null -> context.getString(R.string.controller_device_player, r.slot + 1,
+                    context.getString(if (r.hid) R.string.controller_device_own_mode else R.string.controller_device_xbox_mode))
+                d.deviceName in rejectedHid -> context.getString(R.string.controller_device_unknown)
+                !isXboxMode(d) && !isEightBitDoHid(d) -> context.getString(R.string.controller_device_not_a_pad)
+                androidHasIt(d) -> context.getString(R.string.controller_device_android)
+                lent -> context.getString(R.string.controller_device_game)
+                !usb.hasPermission(d) -> context.getString(R.string.controller_device_no_usb)
+                else -> context.getString(R.string.controller_device_starting)
+            }
+            title to status
+        }
+    }
     private val rejectedHid = java.util.Collections.synchronizedSet(HashSet<String>())
 
     /** What a device's reports were, when they weren't in 8BitDo's layout (for the Controller page). */
     @Volatile var unknownReport: String? = null
         private set
 
+    /**
+     * Its controller's HID interface: one with an interrupt input, a plain one (not a boot
+     * keyboard or mouse, which some adapters also have) first.
+     */
     private fun hidInterface(device: UsbDevice): UsbInterface? {
-        for (i in 0 until device.interfaceCount) {
-            val f = device.getInterface(i)
-            if (f.interfaceClass != UsbConstants.USB_CLASS_HID) continue
-            for (e in 0 until f.endpointCount) {
+        val withInput = (0 until device.interfaceCount).map { device.getInterface(it) }.filter { f ->
+            f.interfaceClass == UsbConstants.USB_CLASS_HID && (0 until f.endpointCount).any { e ->
                 val ep = f.getEndpoint(e)
-                if (ep.direction == UsbConstants.USB_DIR_IN && ep.type == UsbConstants.USB_ENDPOINT_XFER_INT) return f
+                ep.direction == UsbConstants.USB_DIR_IN && ep.type == UsbConstants.USB_ENDPOINT_XFER_INT
             }
         }
-        return null
+        return withInput.firstOrNull { it.interfaceSubclass == 0 && it.interfaceProtocol == 0 } ?: withInput.firstOrNull()
     }
 
     /** A controller TunaHome runs: in Xbox mode, or an 8BitDo in its own mode. */
     private fun ours(device: UsbDevice) = isXboxMode(device) || isEightBitDoHid(device)
 
     /** Android already runs it as a controller (its own driver): nothing to do. */
-    private fun androidHasIt(device: UsbDevice): Boolean = InputDevice.getDeviceIds().any { id ->
+    private fun androidHasIt(device: UsbDevice): Boolean = device.productId !in ALWAYS_OURS.getOrElse(device.vendorId) { emptySet() } &&
+        InputDevice.getDeviceIds().any { id ->
         val d = InputDevice.getDevice(id) ?: return@any false
         val pad = (d.sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
             (d.sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK

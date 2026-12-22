@@ -1341,6 +1341,16 @@
     <string name="controller_problem_later">Not now</string>
     <string name="controller_unknown">A controller TunaHome doesn\'t know yet</string>
     <string name="controller_unknown_summary">It sends: %1$s. Send a photo of this to whoever maintains TunaHome; it then gets added.</string>
+    <string name="controller_device">%1$s (%2$s)</string>
+    <string name="controller_device_player">Working everywhere as player %1$d, through TunaHome (%2$s)</string>
+    <string name="controller_device_xbox_mode">Xbox mode</string>
+    <string name="controller_device_own_mode">its own mode</string>
+    <string name="controller_device_unknown">Its reports aren\'t in a layout TunaHome knows yet (see below)</string>
+    <string name="controller_device_not_a_pad">Not a mode TunaHome runs: turn the controller on holding X, then Home, for Xbox mode</string>
+    <string name="controller_device_android">Android runs it itself</string>
+    <string name="controller_device_game">With a TunaReceive game</string>
+    <string name="controller_device_no_usb">TunaHome hasn\'t got USB access to it yet</string>
+    <string name="controller_device_starting">Starting (select to try now)</string>
     <string name="controller_several">%1$d controllers</string>
     <string name="controller_pad_failed">%1$s in Xbox mode: the TV didn\'t make the controller for Android. Select this to start it again.</string>
     <string name="controller_starting">%1$s in Xbox mode: starting…</string>

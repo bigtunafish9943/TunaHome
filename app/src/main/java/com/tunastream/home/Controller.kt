@@ -91,6 +91,8 @@ class ControllerActivity : BaseActivity() {
                 else -> XboxPad.check(this)
             }
         }
+        // Each controller plugged in, one row each, and what's happening to it
+        for ((title, status) in XboxPad.describe(this)) row(title, status) { XboxPad.check(this) }
         row(getString(R.string.controller_last_pressed), lastPressed?.let { getString(R.string.controller_pressed, it) }
             ?: getString(R.string.controller_press_something)) {}
         row(getString(R.string.controller_self_test), getString(R.string.controller_self_test_summary)) { selfTest() }
