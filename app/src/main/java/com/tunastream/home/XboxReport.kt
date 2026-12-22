@@ -37,86 +37,18 @@ object XboxReport {
     /** Whether Android's controller of this name is one TunaHome made. */
     fun isOurs(name: String?) = name != null && name.startsWith(NAME.removeSuffix(")"))
 
-    /** The `hid` tool's command that makes the controller. */
-    fun registerJson(name: String = NAME): String {
-        val descriptor = DESCRIPTOR.joinToString(",") { hex(it) }
-        return "{\"id\":\"1\",\"command\":\"register\",\"name\":\"$name\"," +
-            "\"vid\":\"0x045e\",\"pid\":\"0x028e\",\"bus\":\"usb\",\"descriptor\":[$descriptor]}"
-    }
-
-    // ------------------------------------------------------------------ 8BitDo's own (HID) mode
-
     /**
-     * A report in 8BitDo's own controller layout (the one SDL's 8BitDo driver reads, and
-     * TunaReceive's): report ID 0x01, 0x03 or 0x04, the hat at byte 1, sticks at 2-5 (centre
-     * 0x7f, Y down), right then left trigger at 6-7, buttons at 8-9. "At rest" also asks the
-     * sticks to be near the middle, which is how a different layout is told apart: a controller
-     * at rest sends this, a different layout almost never has all four bytes there.
+     * The id player [slot]'s controller is made with, never shared: the hid tool turns it into
+     * the controller's serial number, and Android 11 takes two of one model with the same serial
+     * number for one and the same controller.
      */
-    fun eightBitDoAtRest(r: ByteArray, size: Int): Boolean {
-        if (!eightBitDoLayout(r, size)) return false
-        for (i in 2..5) {
-            val v = r[i].toInt() and 0xff
-            if (v < 0x40 || v > 0xc0) return false
-        }
-        return true
-    }
+    fun idFor(slot: Int) = slot + 1
 
-    fun eightBitDoLayout(r: ByteArray, size: Int): Boolean {
-        if (size < 10) return false
-        val id = r[0].toInt() and 0xff
-        if (id != 0x01 && id != 0x03 && id != 0x04) return false
-        return (r[1].toInt() and 0xff) <= 0x0f
-    }
-
-    /** 8BitDo's own report -> the Xbox 360 input report it stands for (20 bytes), or null. */
-    fun fromEightBitDo(r: ByteArray, size: Int): ByteArray? {
-        if (!eightBitDoLayout(r, size)) return null
-        val x = ByteArray(20)
-        x[0] = 0x00
-        x[1] = 0x14
-        val hat = r[1].toInt() and 0xff
-        val up = hat == 0 || hat == 1 || hat == 7
-        val right = hat == 1 || hat == 2 || hat == 3
-        val down = hat == 3 || hat == 4 || hat == 5
-        val left = hat == 5 || hat == 6 || hat == 7
-        val b8 = r[8].toInt() and 0xff
-        val b9 = r[9].toInt() and 0xff
-        var b2 = 0
-        if (up) b2 = b2 or 0x01
-        if (down) b2 = b2 or 0x02
-        if (left) b2 = b2 or 0x04
-        if (right) b2 = b2 or 0x08
-        if (b9 and 0x08 != 0) b2 = b2 or 0x10   // Start
-        if (b9 and 0x04 != 0) b2 = b2 or 0x20   // Back (Select)
-        if (b9 and 0x20 != 0) b2 = b2 or 0x40   // left stick press
-        if (b9 and 0x40 != 0) b2 = b2 or 0x80   // right stick press
-        var b3 = 0
-        if (b8 and 0x40 != 0) b3 = b3 or 0x01   // LB
-        if (b8 and 0x80 != 0) b3 = b3 or 0x02   // RB
-        if (b9 and 0x10 != 0) b3 = b3 or 0x04   // Home (the Xbox button)
-        if (b8 and 0x01 != 0) b3 = b3 or 0x10   // A
-        if (b8 and 0x02 != 0) b3 = b3 or 0x20   // B
-        if (b8 and 0x08 != 0) b3 = b3 or 0x40   // X
-        if (b8 and 0x10 != 0) b3 = b3 or 0x80   // Y
-        x[2] = b2.toByte()
-        x[3] = b3.toByte()
-        x[4] = r[7]   // left trigger
-        x[5] = r[6]   // right trigger
-        fun axis(v: Byte, flip: Boolean): Int {
-            val c = (v.toInt() and 0xff) - 127
-            val scaled = (if (flip) -c else c) * 32767 / 127
-            return scaled.coerceIn(-32768, 32767)
-        }
-        fun put(i: Int, v: Int) {
-            x[i] = (v and 0xff).toByte()
-            x[i + 1] = ((v shr 8) and 0xff).toByte()
-        }
-        put(6, axis(r[2], false))   // left X
-        put(8, axis(r[3], true))    // left Y (Xbox: up is positive)
-        put(10, axis(r[4], false))  // right X
-        put(12, axis(r[5], true))   // right Y
-        return x
+    /** The `hid` tool's command that makes the controller. */
+    fun registerJson(name: String = NAME, id: Int = idFor(0)): String {
+        val descriptor = DESCRIPTOR.joinToString(",") { hex(it) }
+        return "{\"id\":\"$id\",\"command\":\"register\",\"name\":\"$name\"," +
+            "\"vid\":\"0x045e\",\"pid\":\"0x028e\",\"bus\":\"usb\",\"descriptor\":[$descriptor]}"
     }
 
     /** Xbox 360 input report -> the gamepad's 13-byte report. */
@@ -169,8 +101,8 @@ object XboxReport {
         return out
     }
 
-    fun reportJson(report: ByteArray): String =
-        "{\"id\":\"1\",\"command\":\"report\",\"report\":[" +
+    fun reportJson(report: ByteArray, id: Int = idFor(0)): String =
+        "{\"id\":\"$id\",\"command\":\"report\",\"report\":[" +
             report.joinToString(",") { hex(it.toInt() and 0xff) } + "]}"
 
     /** "0x1f" in quotes, in plain digits whatever the TV's language. */

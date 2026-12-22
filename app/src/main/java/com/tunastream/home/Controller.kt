@@ -111,8 +111,6 @@ class ControllerActivity : BaseActivity() {
             null -> R.string.controller_checking
             else -> R.string.controller_control_off
         })) { TvControlActivity.open(this) }
-        // A controller whose reports TunaHome doesn't know yet: what it sends, to be added
-        XboxPad.unknownReport?.let { row(getString(R.string.controller_unknown), getString(R.string.controller_unknown_summary, it)) {} }
         row(getString(R.string.controller_modes), getString(R.string.controller_modes_summary)) {}
         (rows.getOrNull(focusIndex) ?: rows.firstOrNull())?.requestFocus()
     }
@@ -225,20 +223,29 @@ object SelfTest {
         }
 
         if (shell == TvShell.State.READY) {
-            // 3. The TV's hid tool can make a controller that Android sees
-            val name = "TunaHome self-test"
-            val pad = TvShell.open(c, "hid -")
-            var seen = false
-            if (pad != null) {
-                pad.writeLine(XboxReport.registerJson().replace(XboxReport.NAME, name))
-                val until = SystemClock.uptimeMillis() + 5000
-                while (!seen && SystemClock.uptimeMillis() < until) {
-                    seen = InputDevice.getDeviceIds().any { InputDevice.getDevice(it)?.name == name }
-                    if (!seen) Thread.sleep(250)
+            // 3. The TV's hid tool can make controllers that Android sees: two at once, as for two
+            // players, each its own (ids of their own too, or Android takes them for one, or for
+            // the controller that's in use)
+            val names = listOf("TunaHome self-test", "TunaHome self-test 2")
+            val pads = ArrayList<TvShell.Stream>()
+            var seen = 0
+            try {
+                names.forEachIndexed { i, name ->
+                    val pad = TvShell.open(c, "hid -") ?: return@forEachIndexed
+                    pads.add(pad)
+                    pad.writeLine(XboxReport.registerJson(name, 91 + i))
                 }
-                pad.close()
+                val until = SystemClock.uptimeMillis() + 5000
+                while (seen < names.size && SystemClock.uptimeMillis() < until) {
+                    val now = InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it)?.name }
+                    seen = names.count { it in now }
+                    if (seen < names.size) Thread.sleep(250)
+                }
+            } finally {
+                pads.forEach { it.close() }
             }
-            if (seen) ok(c.getString(R.string.test_hid)) else bad(c.getString(R.string.test_hid_failed))
+            if (seen >= 1) ok(c.getString(R.string.test_hid)) else bad(c.getString(R.string.test_hid_failed))
+            if (seen == names.size) ok(c.getString(R.string.test_two_pads)) else if (seen == 1) bad(c.getString(R.string.test_two_pads_failed))
 
             // 4. The window helper (Two at once)
             if (TvControl.tasks(c) != null) ok(c.getString(R.string.test_helper)) else bad(c.getString(R.string.test_helper_failed))

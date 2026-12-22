@@ -57,13 +57,13 @@ object XboxPad {
     private const val ASK_MAX = 3
     /** A USB access question is on screen (Android shows one at a time). */
     @Volatile private var asking = false
-    @Volatile var lastProblem: String? = null
-        private set
     private val claimTries = java.util.concurrent.ConcurrentHashMap<String, Int>()
-    /** Since when each adapter's controller interface has been refused (uptime ms). */
-    private val refusedSince = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    /** Why each adapter hasn't started yet, for the Controller page (a string resource). */
-    private val whyNot = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** Why an adapter hasn't started. */
+    private enum class Why { NO_OPEN, HELD, NO_TV_LINK, PAD_FAILED }
+    /** Why each adapter that isn't working isn't, by USB device name. */
+    private val whyNot = java.util.concurrent.ConcurrentHashMap<String, Why>()
+    /** Adapters with a start already waiting or under way: never two for one adapter. */
+    private val starting = java.util.Collections.synchronizedSet(HashSet<String>())
     const val MAX_PADS = 4
     @Volatile private var toldAboutControl = false
     @Volatile private var padFailures = 0
@@ -76,18 +76,6 @@ object XboxPad {
         }
         return false
     }
-
-    /**
-     * An 8BitDo controller in its own mode (a HID gamepad: the Ultimate 2 Wireless's Android
-     * mode, 2dc8:6012). Run by TunaHome only when Android doesn't make a controller of it itself; one whose reports turned out not to be in
-     * 8BitDo's layout is left alone until it's plugged in again.
-     */
-    fun isEightBitDoHid(device: UsbDevice): Boolean {
-        if (device.vendorId != 0x2dc8 || device.productId !in EIGHTBITDO_HID) return false
-        if (device.deviceName in rejectedHid) return false
-        return hidInterface(device) != null
-    }
-    private val EIGHTBITDO_HID = setOf(0x6012)
 
     /**
      * An 8BitDo 2.4G adapter with no controller connected to it (the controller off, or not
@@ -111,51 +99,31 @@ object XboxPad {
                 String.format(java.util.Locale.ROOT, "%04x:%04x", d.vendorId, d.productId))
             val r = running[d.deviceName]
             val status = when {
-                r != null -> context.getString(R.string.controller_device_player, r.slot + 1,
-                    context.getString(if (r.hid) R.string.controller_device_own_mode else R.string.controller_device_xbox_mode))
+                r != null -> context.getString(R.string.controller_device_player, r.slot + 1)
                 isWaitingAdapter(d) -> context.getString(R.string.controller_device_waiting)
-                d.deviceName in rejectedHid -> context.getString(R.string.controller_device_unknown)
-                !isXboxMode(d) && !isEightBitDoHid(d) -> context.getString(R.string.controller_device_not_a_pad)
                 androidHasIt(d) -> context.getString(R.string.controller_device_android)
+                !isXboxMode(d) -> context.getString(R.string.controller_device_not_a_pad)
                 lent -> context.getString(R.string.controller_device_game)
                 !usb.hasPermission(d) -> context.getString(R.string.controller_device_no_usb)
-                whyNot[d.deviceName] != null -> context.getString(whyNot[d.deviceName]!!)
-                lastProblem == "shell" && hidFailed -> context.getString(R.string.controller_pad_failed, d.productName ?: "")
-                lastProblem == "shell" -> context.getString(R.string.controller_device_no_tv_link)
-                else -> context.getString(R.string.controller_device_starting)
+                else -> context.getString(when (whyNot[d.deviceName]) {
+                    Why.NO_OPEN -> R.string.controller_device_no_open
+                    Why.HELD -> R.string.controller_device_refused
+                    Why.NO_TV_LINK -> R.string.controller_device_no_tv_link
+                    Why.PAD_FAILED -> R.string.controller_device_pad_failed
+                    null -> R.string.controller_device_starting
+                })
             }
             title to status
         }
     }
-    private val rejectedHid = java.util.Collections.synchronizedSet(HashSet<String>())
-
-    /** What a device's reports were, when they weren't in 8BitDo's layout (for the Controller page). */
-    @Volatile var unknownReport: String? = null
-        private set
-
-    /**
-     * Its controller's HID interface: one with an interrupt input, a plain one (not a boot
-     * keyboard or mouse, which some adapters also have) first.
-     */
-    private fun hidInterface(device: UsbDevice): UsbInterface? {
-        val withInput = (0 until device.interfaceCount).map { device.getInterface(it) }.filter { f ->
-            f.interfaceClass == UsbConstants.USB_CLASS_HID && (0 until f.endpointCount).any { e ->
-                val ep = f.getEndpoint(e)
-                ep.direction == UsbConstants.USB_DIR_IN && ep.type == UsbConstants.USB_ENDPOINT_XFER_INT
-            }
-        }
-        return withInput.firstOrNull { it.interfaceSubclass == 0 && it.interfaceProtocol == 0 } ?: withInput.firstOrNull()
-    }
-
-    /** A controller TunaHome runs: in Xbox mode, or an 8BitDo in its own mode. */
-    private fun ours(device: UsbDevice) = isXboxMode(device) || isEightBitDoHid(device)
 
     /** Android already runs it as a controller (its own driver): nothing to do. */
     private fun androidHasIt(device: UsbDevice): Boolean = InputDevice.getDeviceIds().any { id ->
         val d = InputDevice.getDevice(id) ?: return@any false
         val pad = (d.sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
             (d.sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
-        pad && d.vendorId == device.vendorId && d.productId == device.productId && worksAsController(d)
+        // (never one TunaHome made itself: an adapter can have the same IDs as those)
+        pad && !XboxReport.isOurs(d.name) && d.vendorId == device.vendorId && d.productId == device.productId && worksAsController(d)
     }
 
     /**
@@ -172,7 +140,7 @@ object XboxPad {
     fun wantedAll(context: Context): List<UsbDevice> {
         val usb = context.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return emptyList()
         return try {
-            usb.deviceList.values.filter { ours(it) && !androidHasIt(it) }.sortedBy { it.deviceName }
+            usb.deviceList.values.filter { isXboxMode(it) && !androidHasIt(it) }.sortedBy { it.deviceName }
         } catch (e: Exception) {
             emptyList()
         }
@@ -191,13 +159,7 @@ object XboxPad {
             override fun onReceive(c: Context, intent: Intent) {
                 when (intent.action) {
                     UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
-                        intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)?.let {
-                            askedFor.remove(it.deviceName)
-                            grantTried.remove(it.deviceName)
-                            rejectedHid.remove(it.deviceName)
-                            main.post { toldStuck.remove(it.deviceName) }
-                            claimTries.remove(it.deviceName)
-                        }
+                        intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)?.let { forget(it.deviceName) }
                         toldAboutControl = false
                         // At once, and again once the adapter has settled
                         main.postDelayed({ check(c) }, 300)
@@ -213,7 +175,10 @@ object XboxPad {
                     }
                     UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                         val gone = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
-                        if (gone != null) stopOne(gone.deviceName)
+                        if (gone != null) {
+                            stopOne(gone.deviceName)
+                            forget(gone.deviceName)
+                        }
                     }
                     ACTION_PERMISSION -> {
                         asking = false
@@ -245,6 +210,16 @@ object XboxPad {
         main.postDelayed({ check(context) }, 3000)
     }
 
+    /** A device came or went: nothing remembered about it counts any more (on the main thread). */
+    private fun forget(deviceName: String) {
+        askedFor.remove(deviceName)
+        grantTried.remove(deviceName)
+        claimTries.remove(deviceName)
+        whyNot.remove(deviceName)
+        toldStuck.remove(deviceName)
+        notWorkingSince.remove(deviceName)
+    }
+
     fun detach(context: Context) {
         receiver?.let {
             try {
@@ -267,7 +242,11 @@ object XboxPad {
      */
     fun letGo(context: Context) {
         lent = true
-        stop()
+        // At once, not after whatever the worker is in the middle of: the game is waiting for it
+        for (name in running.keys.toList()) {
+            val r = running.remove(name) ?: continue
+            Thread({ r.stop() }, "TunaHome lets go").start()
+        }
         val app = context.applicationContext
         main.removeCallbacks(stillLent)
         stillLentContext = app
@@ -326,12 +305,6 @@ object XboxPad {
                     return false
                 }
             }
-            // An 8BitDo in its own mode: a game that took it holds it (TunaReceive takes it
-            // from Android's driver, and gives it back after with word to TunaHome)
-            hidInterface(device)?.let { f ->
-                if (!connection.claimInterface(f, false)) return true
-                connection.releaseInterface(f)
-            }
             return false
         } finally {
             connection.close()
@@ -347,7 +320,7 @@ object XboxPad {
     }
 
     /**
-     * Every 15 seconds: a controller in Xbox mode that should be working but isn't (the TV's
+     * Every 5 seconds: a controller in Xbox mode that should be working but isn't (the TV's
      * debugging connection dropped as the TV slept, the adapter came back after a game while
      * nothing was listening, a start that gave up) is started again, and a pad whose
      * connection to the TV ended is replaced. Nothing is ever taken from a game that has it.
@@ -382,7 +355,8 @@ object XboxPad {
             claimTries.clear()
             check(c)
         }
-        noticeIfStuck(c, waiting.map { it.deviceName }.toSet(), now)
+        // (one another app holds is most likely in a game: nothing to interrupt it with)
+        noticeIfStuck(c, waiting.map { it.deviceName }.filter { whyNot[it] != Why.HELD }.toSet(), now)
         main.postDelayed(watchdog, WATCHDOG_MS)
     }
     private const val WATCHDOG_MS = 5_000L
@@ -492,6 +466,7 @@ object XboxPad {
                         }
                         granting = false
                         Log.i(TAG, "Xbox pad: USB access through the TV: ${n ?: "not possible"}")
+                        attachScreen(app, needed = !usb.hasPermission(device))
                         main.post { check(app) }
                     }
                     continue
@@ -514,6 +489,7 @@ object XboxPad {
                 main.postDelayed({ asking = false }, ASK_AGAIN_MS)
                 continue
             }
+            if (!starting.add(device.deviceName)) continue
             worker.execute {
                 // A controller that goes at the wrong moment never stops TunaHome: the watchdog tries again
                 try {
@@ -521,8 +497,28 @@ object XboxPad {
                 } catch (e: Throwable) {
                     Log.w(TAG, "Xbox pad: couldn't start", e)
                     CrashLog.note(app, e)
+                } finally {
+                    starting.remove(device.deviceName)
                 }
             }
+        }
+    }
+
+    /**
+     * The screen Android opens as an adapter is plugged in ([XboxPadAttachActivity]) is one way
+     * to USB access, but it comes up over whatever is on, a game included, each time a
+     * controller is turned on. Where TunaHome gets access through the TV it isn't needed, so it's
+     * off there; where it doesn't, it's on.
+     */
+    private fun attachScreen(context: Context, needed: Boolean) {
+        try {
+            context.packageManager.setComponentEnabledSetting(
+                android.content.ComponentName(context, XboxPadAttachActivity::class.java),
+                if (needed) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+                else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                android.content.pm.PackageManager.DONT_KILL_APP)
+        } catch (e: Exception) {
+            Log.w(TAG, "Xbox pad: $e")
         }
     }
 
@@ -552,7 +548,7 @@ object XboxPad {
         } catch (e: Exception) {
             emptyList()
         }
-        val all = devices.filter { ours(it) }
+        val all = devices.filter { isXboxMode(it) }
         if (all.isEmpty()) {
             return if (devices.any { it.vendorId == 0x2dc8 }) State.ANDROID_RUNS_IT else State.NONE
         }
@@ -564,8 +560,8 @@ object XboxPad {
             waiting == null -> State.WORKING
             lent -> State.IN_A_GAME
             !usb.hasPermission(waiting) -> State.NO_USB_ACCESS
-            lastProblem == "shell" && hidFailed -> State.PAD_FAILED
-            lastProblem == "shell" -> State.NEEDS_CONTROL
+            whyNot[waiting.deviceName] == Why.PAD_FAILED -> State.PAD_FAILED
+            whyNot[waiting.deviceName] == Why.NO_TV_LINK -> State.NEEDS_CONTROL
             else -> State.STARTING
         }
     }
@@ -620,16 +616,21 @@ object XboxPad {
 
     // ------------------------------------------------------------------ reading the controller
 
+    /** A controller TunaHome made for Android: the hid tool's stream, and the id it was made with. */
+    private class Pad(val stream: TvShell.Stream, val id: Int) {
+        val open get() = stream.open
+        fun send(report: ByteArray) = stream.writeLine(XboxReport.reportJson(report, id))
+        fun close() = stream.close()
+    }
+
     private class Running(val device: UsbDevice, val connection: UsbDeviceConnection, val iface: UsbInterface,
-                          val input: UsbEndpoint, val output: UsbEndpoint?, val slot: Int,
-                          /** An 8BitDo in its own mode (HID reports, translated), not Xbox mode. */
-                          val hid: Boolean = false) {
+                          val input: UsbEndpoint, val output: UsbEndpoint?, val slot: Int) {
         @Volatile var stopped = false
-        var pad: TvShell.Stream? = null
+        @Volatile var pad: Pad? = null
         var thread: Thread? = null
         /** When its controller for Android was made (uptime ms). */
         @Volatile var padSince = 0L
-        /** When the adapter last answered a heartbeat (uptime ms). */
+        /** When the adapter last answered a heartbeat, or sent anything (uptime ms). */
         @Volatile var lastBeat = SystemClock.uptimeMillis()
         @Volatile var beating = false
         /** The adapter has taken a heartbeat at least once (one that never does isn't judged by it). */
@@ -666,7 +667,7 @@ object XboxPad {
             return
         }
         val connection = usb.openDevice(device) ?: run {
-            whyNot[device.deviceName] = R.string.controller_device_no_open
+            whyNot[device.deviceName] = Why.NO_OPEN
             return
         }
         var iface: UsbInterface? = null
@@ -677,25 +678,9 @@ object XboxPad {
                 break
             }
         }
-        val hid = iface == null && isEightBitDoHid(device)
-        if (hid) iface = hidInterface(device)
-        // Xbox mode: a plain claim, never taken from another app (TunaReceive in a game) that has
-        // it. An 8BitDo in its own mode: taken from Android's driver (which makes nothing of it),
-        // only while no game has it (TunaReceive asks TunaHome to let go before it takes it)
-        var claimed = iface != null && !lent && connection.claimInterface(iface, hid)
-        if (!claimed && iface != null && !lent && !hid) {
-            // Refused for a few seconds while no game has it (TunaReceive asks TunaHome to let go
-            // first, and gives it back with word after): a driver on the TV holds it and makes
-            // nothing of it (some adapters' firmware), so it's taken from that driver, as
-            // TunaReceive does in a game
-            val since = refusedSince.getOrPut(device.deviceName) { SystemClock.uptimeMillis() }
-            if (SystemClock.uptimeMillis() - since > 3000) {
-                claimed = connection.claimInterface(iface, true)
-                Log.i(TAG, "Xbox pad: ${device.productName} held by a driver on the TV that does nothing with it; taken from it: $claimed")
-            }
-        }
-        if (!claimed) {
-            whyNot[device.deviceName] = if (iface == null) R.string.controller_device_no_open else R.string.controller_device_refused
+        // A plain claim: never taken from another app (TunaReceive in a game) that has it
+        if (iface == null || lent || !connection.claimInterface(iface, false)) {
+            whyNot[device.deviceName] = if (iface == null) Why.NO_OPEN else Why.HELD
             Log.w(TAG, "Xbox pad: couldn't take the controller (something else has it)")
             connection.close()
             // TunaReceive may still be letting go of it: a few more tries
@@ -706,9 +691,6 @@ object XboxPad {
             return
         }
         claimTries.remove(device.deviceName)
-        refusedSince.remove(device.deviceName)
-        whyNot.remove(device.deviceName)
-        if (iface == null) return
         var input: UsbEndpoint? = null
         var output: UsbEndpoint? = null
         for (i in 0 until iface.endpointCount) {
@@ -716,20 +698,17 @@ object XboxPad {
             if (e.direction == UsbConstants.USB_DIR_IN && input == null) input = e
             if (e.direction == UsbConstants.USB_DIR_OUT && output == null) output = e
         }
-        // (In its own mode the Xbox commands below mean nothing to it: no light, no heartbeat)
-        if (hid) output = null
         if (input == null) {
+            whyNot[device.deviceName] = Why.NO_OPEN
             connection.releaseInterface(iface)
             connection.close()
             return
         }
-        val r = Running(device, connection, iface, input, output, slot, hid)
-        if (!hid) {
-            // Windows' and Linux's Xbox 360 drivers send this when a controller starts; some adapters
-            // (8BitDo's among them) say nothing until it arrives
-            val dummy = ByteArray(20)
-            connection.controlTransfer(UsbConstants.USB_DIR_IN or UsbConstants.USB_TYPE_VENDOR or 0x01, 0x01, 0x100, 0, dummy, dummy.size, 100)
-        }
+        val r = Running(device, connection, iface, input, output, slot)
+        // Windows' and Linux's Xbox 360 drivers send this when a controller starts; some adapters
+        // (8BitDo's among them) say nothing until it arrives
+        val dummy = ByteArray(20)
+        connection.controlTransfer(UsbConstants.USB_DIR_IN or UsbConstants.USB_TYPE_VENDOR or 0x01, 0x01, 0x100, 0, dummy, dummy.size, 100)
         // Its player's light (1 to 4); whether it takes it says whether heartbeats can be judged
         val lightTaken = output?.let { connection.bulkTransfer(it, byteArrayOf(0x01, 0x03, (0x06 + slot).toByte()), 3, 300) >= 0 } == true
         r.beatOk = lightTaken
@@ -739,10 +718,12 @@ object XboxPad {
         if (running.isEmpty()) clearGhosts(context)
         val pad = openPad(context, slot)
         if (pad == null) {
-            lastProblem = "shell"
+            r.stop()
+            whyNot[device.deviceName] = if (hidFailed) Why.PAD_FAILED else Why.NO_TV_LINK
+            // (a game asked for it meanwhile: nothing went wrong)
+            if (lent) return
             padFailures++
             Log.w(TAG, "Xbox pad: no controller for Android (${if (hidFailed) "the hid tool" else "the TV's debugging connection"}; $padFailures in a row)")
-            r.stop()
             // Said once each time it's plugged in (or the TV starts), and only when it's not just
             // the TV still starting up: the watchdog tries again in the meantime
             val shell = if (hidFailed) TvShell.State.READY else TvShell.state(context)
@@ -757,12 +738,18 @@ object XboxPad {
             }
             return
         }
+        if (lent) {
+            // A game asked for it while it was starting: it goes to the game
+            pad.close()
+            r.stop()
+            return
+        }
         padFailures = 0
         // While connected: the TV stops forgetting TunaHome after a week (once)
         TvControl.keepAllowed(context)
         r.pad = pad
         r.padSince = SystemClock.uptimeMillis()
-        lastProblem = null
+        whyNot.remove(device.deviceName)
         // Everything in place before it counts as running (the watchdog looks at all of it)
         val thread = Thread({
             try {
@@ -775,17 +762,13 @@ object XboxPad {
         r.thread = thread
         running[device.deviceName] = r
         thread.start()
-        Log.i(TAG, "Xbox pad: ${device.productName ?: device.deviceName} ${if (hid) "in its own mode" else "in Xbox mode"} now works as an Xbox 360 controller (player ${slot + 1})")
+        if (lent) stopOne(device.deviceName)
+        Log.i(TAG, "Xbox pad: ${device.productName ?: device.deviceName} in Xbox mode now works as an Xbox 360 controller (player ${slot + 1})")
     }
 
     private fun readLoop(context: Context, r: Running) {
         val buffer = ByteArray(64)
         var last: ByteArray? = null
-        // An 8BitDo in its own mode: its reports must be in 8BitDo's layout (checked on one at rest)
-        var layoutOk = !r.hid
-        var reports = 0
-        var firstAt = 0L
-        var first = ""
         while (!r.stopped) {
             val began = SystemClock.uptimeMillis()
             val n = r.connection.bulkTransfer(r.input, buffer, buffer.size, 1000)
@@ -804,47 +787,28 @@ object XboxPad {
                 }
                 continue
             }
-            val x360: ByteArray
-            if (r.hid) {
-                if (!layoutOk) {
-                    reports++
-                    if (reports == 1) {
-                        firstAt = SystemClock.uptimeMillis()
-                        first = buffer.take(minOf(n, 20)).joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it.toInt() and 0xff) }
-                        Log.i(TAG, "Xbox pad: ${r.device.productName} (%04x) first report $first".format(r.device.productId))
-                    }
-                    if (XboxReport.eightBitDoAtRest(buffer, n)) {
-                        layoutOk = true
-                    } else {
-                        if (reports >= 40 && SystemClock.uptimeMillis() - firstAt > 5000) {
-                            // Five seconds and not one report in this layout: left alone, and what it
-                            // sends kept for the Controller page, to be read and added
-                            Log.w(TAG, "Xbox pad: ${r.device.productName} doesn't send 8BitDo's layout; leaving it")
-                            rejectedHid.add(r.device.deviceName)
-                            unknownReport = "%04x:%04x, %d bytes: %s".format(java.util.Locale.ROOT, r.device.vendorId, r.device.productId, n, first)
-                            break
-                        }
-                        continue
-                    }
-                }
-                x360 = XboxReport.fromEightBitDo(buffer, n) ?: continue
-            } else {
-                // Input reports: type 0, 20 bytes
-                if (n < 14 || buffer[0].toInt() != 0x00 || buffer[1].toInt() != 0x14) continue
-                x360 = buffer
-            }
+            r.lastBeat = SystemClock.uptimeMillis()
+            // Input reports: type 0, 20 bytes
+            if (n < 14 || buffer[0].toInt() != 0x00 || buffer[1].toInt() != 0x14) continue
             lastInputAt = SystemClock.uptimeMillis()
-            val report = XboxReport.hidReport(x360)
+            val report = XboxReport.hidReport(buffer)
             if (last != null && report.contentEquals(last)) continue
             last = report
             val pad = r.pad
-            if (pad == null || !pad.writeLine(XboxReport.reportJson(report))) {
+            if (pad == null || !pad.send(report)) {
+                if (r.stopped) break
                 // The TV's hid tool ended: start it again once
                 pad?.close()
-                r.pad = openPad(context, r.slot)
-                if (r.pad == null) break
+                val again = openPad(context, r.slot) ?: break
+                r.pad = again
+                if (r.stopped) {
+                    // Let go of while it was being made: this one goes too, or it would stay behind
+                    again.close()
+                    break
+                }
                 r.padSince = SystemClock.uptimeMillis()
-                last = null
+                // What's held now goes to the new one too
+                again.send(report)
             }
         }
         if (running.remove(r.device.deviceName, r)) r.stop()
@@ -852,33 +816,51 @@ object XboxPad {
 
     // ------------------------------------------------------------------ the controller Android sees
 
-    /** The controller Android sees, made with the TV's hid tool: null if it can't be made. */
-    private fun openPad(context: Context, slot: Int): TvShell.Stream? {
+    /** Ids beyond the players' own, for when one left over still has a player's. */
+    private var spareId = 10
+
+    /**
+     * The controller Android sees, made with the TV's hid tool: null if it can't be made. Each
+     * player's is made with its own id: Android 11 tells controllers of one model apart by the
+     * serial number the hid tool makes of that id, and takes two with the same one for a single
+     * controller (the second then never appears).
+     */
+    private fun openPad(context: Context, slot: Int): Pad? {
         val name = XboxReport.nameFor(slot)
+        // This player's last one goes first (Android takes a moment to drop it)
+        val gone = SystemClock.uptimeMillis() + 3000
+        while (padIds(name).isNotEmpty() && SystemClock.uptimeMillis() < gone) Thread.sleep(50)
         val before = padIds(name)
-        val pad = TvShell.open(context, "hid -") ?: run {
+        val id = if (before.isEmpty()) XboxReport.idFor(slot) else synchronized(this) { ++spareId }
+        val stream = TvShell.open(context, "hid -") ?: run {
             hidFailed = false
             return null
         }
-        if (!pad.writeLine(XboxReport.registerJson(name))) {
-            pad.close()
-            return null
-        }
-        // Only once Android has the new controller (the hid tool may refuse, or end, quietly)
-        val until = SystemClock.uptimeMillis() + 4000
-        while (SystemClock.uptimeMillis() < until) {
-            if (!pad.open) break
-            if ((padIds(name) - before).isNotEmpty()) {
-                hidFailed = false
-                return pad
+        val pad = Pad(stream, id)
+        var made = false
+        try {
+            if (!stream.writeLine(XboxReport.registerJson(name, id))) {
+                hidFailed = true
+                return null
             }
-            Thread.sleep(100)
+            // Only once Android has the new controller (the hid tool may refuse, or end, quietly)
+            val until = SystemClock.uptimeMillis() + 4000
+            while (pad.open && SystemClock.uptimeMillis() < until) {
+                if ((padIds(name) - before).isNotEmpty()) {
+                    hidFailed = false
+                    made = true
+                    return pad
+                }
+                Thread.sleep(50)
+            }
+            val said = generateSequence { stream.readLine(0) }.take(5).joinToString(" | ")
+            Log.w(TAG, "Xbox pad: the TV's hid tool didn't make $name${if (said.isNotEmpty()) ": $said" else ""}")
+            hidFailed = true
+            return null
+        } finally {
+            // (interrupted included: one nobody holds would stay with Android as a dead controller)
+            if (!made) pad.close()
         }
-        val said = generateSequence { pad.readLine(0) }.take(5).joinToString(" | ")
-        Log.w(TAG, "Xbox pad: the TV's hid tool didn't make the controller${if (said.isNotEmpty()) ": $said" else ""}")
-        pad.close()
-        hidFailed = true
-        return null
     }
 
     /** All of Android's controllers that TunaHome made. */

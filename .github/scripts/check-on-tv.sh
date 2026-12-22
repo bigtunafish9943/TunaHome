@@ -11,6 +11,23 @@ OUT="$2"
 PKG=com.tunastream.home
 mkdir -p "$OUT"
 
+# Whether a command's output has a line like this: has <pattern> <command...>. (Read whole first:
+# "command | grep -q" ends the command early once it's found, which pipefail then counts as failed,
+# so something that's there would now and then be taken for missing.)
+has() {
+  local want=$1 out
+  shift
+  out=$("$@" 2>/dev/null | tr -d '\r')
+  grep -qE "$want" <<< "$out"
+}
+# Whether Android has a controller of this name for apps (its list of input devices, where two
+# taken for one show once; the list of raw devices shows both either way)
+app_sees() {
+  local out
+  out=$(adb shell dumpsys input | tr -d '\r' | sed -n '/^Input Reader State/,$p')
+  grep -qF ": $1" <<< "$out" && grep -qE "^ +Device -?[0-9]+: $(sed 's/[()]/\\&/g' <<< "$1")\$" <<< "$out"
+}
+
 # A screenshot, after waiting for the screen to settle
 shot() {
   sleep "${2:-3}"
@@ -171,7 +188,7 @@ home whos_watching
 shot 21-whos-watching 4
 # The chooser only stays open when there are two people or more
 switched=1
-if ! adb shell dumpsys activity activities | grep -q "WhoActivity"; then
+if ! has "WhoActivity" adb shell dumpsys activity activities; then
   echo "Who's watching wasn't set up as expected"
   switched=0
 fi
@@ -234,7 +251,7 @@ echo "Two at once: $two_up"
 adb shell am start -n "$PKG/.TwoUpAppActivity" > /dev/null; shot 29-two-at-once-app 4
 key KEYCODE_BACK
 adb shell am start -a android.intent.action.VIEW -d "tunahome://two-at-once" > /dev/null; sleep 4
-if adb shell dumpsys activity activities | tr -d '\r' | grep -q "TwoUpAppActivity"; then echo "Two at once app: opens from its link"; else echo "Two at once app: did NOT open from its link"; fi
+if has "TwoUpAppActivity" adb shell dumpsys activity activities; then echo "Two at once app: opens from its link"; else echo "Two at once app: did NOT open from its link"; fi
 key KEYCODE_BACK
 # A saved pair's card whose pair is gone: says so, without stopping
 adb shell am start -a android.intent.action.VIEW -d "tunahome://two-at-once?pair=gone" > /dev/null; sleep 3
@@ -275,8 +292,8 @@ adb shell settings put global force_resizable_activities 0
 # The controller TunaHome hands Android for an adapter in Xbox mode: registered through the TV's
 # own hid tool with TunaHome's descriptor, it must be an Xbox 360 gamepad to Android
 desc='"0x05","0x01","0x09","0x05","0xa1","0x01","0x05","0x09","0x19","0x01","0x29","0x10","0x15","0x00","0x25","0x01","0x75","0x01","0x95","0x10","0x81","0x02","0x05","0x01","0x09","0x39","0x15","0x00","0x25","0x07","0x35","0x00","0x46","0x3b","0x01","0x65","0x14","0x75","0x04","0x95","0x01","0x81","0x42","0x65","0x00","0x45","0x00","0x75","0x04","0x95","0x01","0x81","0x03","0x09","0x30","0x09","0x31","0x09","0x33","0x09","0x34","0x16","0x00","0x80","0x26","0xff","0x7f","0x75","0x10","0x95","0x04","0x81","0x02","0x09","0x32","0x09","0x35","0x15","0x00","0x26","0xff","0x00","0x75","0x08","0x95","0x02","0x81","0x02","0xc0"'
-rep() { echo "{\"id\":\"1\",\"command\":\"report\",\"report\":[$1]}"; }
-wait_ms() { echo "{\"id\":\"1\",\"command\":\"delay\",\"duration\":\"$1\"}"; }
+rep() { echo "{\"id\":\"${2:-1}\",\"command\":\"report\",\"report\":[$1]}"; }
+wait_ms() { echo "{\"id\":\"${2:-1}\",\"command\":\"delay\",\"duration\":\"$1\"}"; }
 {
   echo "{\"id\":\"1\",\"command\":\"register\",\"name\":\"Xbox 360 Controller (TunaHome)\",\"vid\":\"0x045e\",\"pid\":\"0x028e\",\"bus\":\"usb\",\"descriptor\":[$desc]}"
   wait_ms 6000
@@ -309,21 +326,31 @@ echo "Xbox pad:${pad_check:- NOT recognised}"
 
 # Two adapters at once: two controllers, player 1 and player 2, each its own device to Android,
 # and a press on the second reaches only the second
+# (the third argument: the id it's made with, each its own as TunaHome's are)
 two_pad() {
+  local id=${3:-1}
   {
-    echo "{\"id\":\"1\",\"command\":\"register\",\"name\":\"$1\",\"vid\":\"0x045e\",\"pid\":\"0x028e\",\"bus\":\"usb\",\"descriptor\":[$desc]}"
-    wait_ms 9000
+    echo "{\"id\":\"$id\",\"command\":\"register\",\"name\":\"$1\",\"vid\":\"0x045e\",\"pid\":\"0x028e\",\"bus\":\"usb\",\"descriptor\":[$desc]}"
+    wait_ms 9000 $id
     if [ "$2" = press ]; then
-      rep '"0x02","0x00","0x08","0x00","0x00","0xff","0xff","0x00","0x00","0xff","0xff","0x00","0x00"'
-      wait_ms 300
-      rep '"0x00","0x00","0x08","0x00","0x00","0xff","0xff","0x00","0x00","0xff","0xff","0x00","0x00"'
+      rep '"0x02","0x00","0x08","0x00","0x00","0xff","0xff","0x00","0x00","0xff","0xff","0x00","0x00"' $id
+      wait_ms 300 $id
+      rep '"0x00","0x00","0x08","0x00","0x00","0xff","0xff","0x00","0x00","0xff","0xff","0x00","0x00"' $id
     fi
-    wait_ms 4000
+    wait_ms 4000 $id
   } | timeout 25 adb shell hid - > /dev/null 2>&1
 }
-two_pad "Xbox 360 Controller (TunaHome)" quiet &
-two_pad "Xbox 360 Controller (TunaHome 2)" press &
+# First, for the record, what two with the same id come to (why each player has its own)
+two_pad "Same id A" quiet 1 &
+two_pad "Same id B" quiet 1 &
+sleep 5
+echo "Two with the same id: apps see$(app_sees "Same id A" && echo " A")$(app_sees "Same id B" && echo " B")"
+wait
+two_pad "Xbox 360 Controller (TunaHome)" quiet 1 &
+two_pad "Xbox 360 Controller (TunaHome 2)" press 2 &
 sleep 4
+two_apps=""
+app_sees "Xbox 360 Controller (TunaHome)" && app_sees "Xbox 360 Controller (TunaHome 2)" && two_apps="apps-see-both"
 adb shell dumpsys input | tr -d '\r' > "$OUT/two-pads.txt"
 # (Android's device list: "  7: <name>", then its Path a few lines on)
 n1=$(grep -A10 -E "^ +[0-9]+: Xbox 360 Controller \(TunaHome\)\$" "$OUT/two-pads.txt" | grep -oE "/dev/input/event[0-9]+" | head -1)
@@ -332,7 +359,7 @@ n2=$(grep -A10 -E "^ +[0-9]+: Xbox 360 Controller \(TunaHome 2\)\$" "$OUT/two-pa
 echo "Two pads: player 1 ${n1:-none}, player 2 ${n2:-none}"
 two_check=""
 if [ -n "$n1" ] && [ -n "$n2" ] && [ "$n1" != "$n2" ]; then
-  two_check="two-devices"
+  two_check="two-devices $two_apps"
   adb shell "timeout 8 getevent -l $n2" 2>/dev/null | tr -d '\r' > "$OUT/two-pads-2.txt" &
   adb shell "timeout 8 getevent -l $n1" 2>/dev/null | tr -d '\r' > "$OUT/two-pads-1.txt" &
 fi
@@ -347,11 +374,11 @@ ghost_feed=$!
 ghost_check=""
 for i in $(seq 1 24); do
   sleep 0.5
-  adb shell dumpsys input | tr -d '\r' | grep -qE "^ +[0-9]+: Xbox 360 Controller \(TunaHome\)\$" && { ghost_check="left-over"; break; }
+  has "^ +[0-9]+: Xbox 360 Controller \(TunaHome\)\$" adb shell dumpsys input && { ghost_check="left-over"; break; }
 done
 adb shell pkill -f com.android.commands.hid
 sleep 2
-adb shell dumpsys input | tr -d '\r' | grep -qE "^ +[0-9]+: Xbox 360 Controller \(TunaHome" || ghost_check="$ghost_check removed"
+has "^ +[0-9]+: Xbox 360 Controller \(TunaHome" adb shell dumpsys input || ghost_check="$ghost_check removed"
 kill $ghost_feed 2>/dev/null; wait $ghost_feed 2>/dev/null
 echo "Left-over controller:${ghost_check:- NOT made}"
 
@@ -361,10 +388,10 @@ end_feed=$!
 end_check=""
 for i in $(seq 1 10); do
   sleep 0.5
-  adb shell dumpsys input | tr -d '\r' | grep -qE "^ +[0-9]+: Xbox 360 Controller \(TunaHome 3\)\$" && { end_check="made"; break; }
+  has "^ +[0-9]+: Xbox 360 Controller \(TunaHome 3\)\$" adb shell dumpsys input && { end_check="made"; break; }
 done
 sleep 8
-adb shell dumpsys input | tr -d '\r' | grep -qE "^ +[0-9]+: Xbox 360 Controller \(TunaHome 3\)\$" || end_check="$end_check gone"
+has "^ +[0-9]+: Xbox 360 Controller \(TunaHome 3\)\$" adb shell dumpsys input || end_check="$end_check gone"
 wait $end_feed 2>/dev/null
 echo "Ended controller:${end_check:- NOT made}"
 adb shell settings put global enable_freeform_support 0
@@ -423,7 +450,7 @@ for want in xbox-layout gamepad triggers A-press stick left-trigger d-pad; do
 done
 case " $end_check " in *" made gone "*) ;; *) echo "Ended controller: Android kept it ($end_check)"; problems=1 ;; esac
 case " $ghost_check " in *" left-over removed "*) ;; *) echo "Left-over controller: NOT removed ($ghost_check)"; problems=1 ;; esac
-for want in two-devices second-press first-quiet; do
+for want in two-devices apps-see-both second-press first-quiet; do
   case " $two_check " in
     *" $want "*) ;;
     *) echo "Two Xbox pads: $want did NOT work"; problems=1 ;;
@@ -479,7 +506,7 @@ scen() {
   if [ "$2" = ok ]; then
     echo "SCENARIO ok:     $1"
   elif [ -n "${app1:-}" ] && [ "${3:-}" != strict ] && { [ -z "$(place_of "$app1")" ] || [ -z "$(place_of "$app2")" ] \
-      || adb logcat -d | grep -E "Force stopping ($app1|$app2) .*(pkg removed|start failure)|Force finishing activity ($app1|$app2)|Process ($app1|$app2) .*has died" | grep -q .; }; then
+      || has "Force stopping ($app1|$app2) .*(pkg removed|start failure)|Force finishing activity ($app1|$app2)|Process ($app1|$app2) .*has died" adb logcat -d; }; then
     # One of the emulator's own apps closed itself or stopped (they do, in windows): nothing of
     # TunaHome's to judge. Counted, and said, never passed off as ok.
     echo "SCENARIO skipped: $1 (an app closed itself, stopped, or was being updated: $2)"; scenarios_skipped=$((scenarios_skipped + 1))
@@ -667,6 +694,7 @@ if [ -n "${app2:-}" ]; then
   said=$(ui_all)
   echo "$said" | grep -q "✓ The TV's debugging connection answers" && scen "self-test: connection" ok || scen "self-test: connection" "$(echo "$said" | grep -oE '[✓✗][^&|]*' | head -4 | paste -sd';')"
   echo "$said" | grep -q "✓ The TV makes the controller TunaHome hands it" && scen "self-test: the TV makes a controller" ok || scen "self-test: the TV makes a controller" "not shown"
+  echo "$said" | grep -q "✓ The TV can have two controllers at once" && scen "self-test: two controllers at once" ok || scen "self-test: two controllers at once" "not shown" strict
   echo "$said" | grep -q "✓ The window helper for Two at once answers" && scen "self-test: window helper" ok || scen "self-test: window helper" "not shown"
   # USB access without a question: the TV's USB service answers the helper as the shell (no
   # adapters on the emulator, so none to give access to, but the way there must work)

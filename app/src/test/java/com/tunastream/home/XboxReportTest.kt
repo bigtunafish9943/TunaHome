@@ -111,48 +111,17 @@ class XboxReportTest {
         assertTrue(XboxReport.registerJson(XboxReport.nameFor(1)).contains("\"name\":\"Xbox 360 Controller (TunaHome 2)\""))
     }
 
-    private fun ebd(hat: Int = 0x08, lx: Int = 0x7f, ly: Int = 0x7f, rx: Int = 0x7f, ry: Int = 0x7f,
-                    rt: Int = 0, lt: Int = 0, b8: Int = 0, b9: Int = 0, id: Int = 0x03): ByteArray =
-        byteArrayOf(id.toByte(), hat.toByte(), lx.toByte(), ly.toByte(), rx.toByte(), ry.toByte(),
-            rt.toByte(), lt.toByte(), b8.toByte(), b9.toByte(), 0, 0)
-
-    @Test fun eightBitDoAtRestIsCentred() {
-        val x = XboxReport.fromEightBitDo(ebd(), 12)!!
-        assertTrue(XboxReport.eightBitDoAtRest(ebd(), 12))
-        val h = XboxReport.hidReport(x)
-        assertEquals(0, h[0].toInt())                 // no buttons
-        assertEquals(8, h[2].toInt() and 0x0f)        // hat centred
-    }
-
-    @Test fun eightBitDoButtonsMapToTheXboxOnes() {
-        // A, then B, X, Y, LB, RB from byte 8; Start, Back, Home, stick presses from byte 9
-        assertEquals(0x10, XboxReport.fromEightBitDo(ebd(b8 = 0x01), 12)!![3].toInt() and 0xff)
-        assertEquals(0x20, XboxReport.fromEightBitDo(ebd(b8 = 0x02), 12)!![3].toInt() and 0xff)
-        assertEquals(0x40, XboxReport.fromEightBitDo(ebd(b8 = 0x08), 12)!![3].toInt() and 0xff)
-        assertEquals(0x80, XboxReport.fromEightBitDo(ebd(b8 = 0x10), 12)!![3].toInt() and 0xff)
-        assertEquals(0x01, XboxReport.fromEightBitDo(ebd(b8 = 0x40), 12)!![3].toInt() and 0xff)
-        assertEquals(0x02, XboxReport.fromEightBitDo(ebd(b8 = 0x80), 12)!![3].toInt() and 0xff)
-        assertEquals(0x04, XboxReport.fromEightBitDo(ebd(b9 = 0x10), 12)!![3].toInt() and 0xff)
-        assertEquals(0x10, XboxReport.fromEightBitDo(ebd(b9 = 0x08), 12)!![2].toInt() and 0xff)
-        assertEquals(0x20, XboxReport.fromEightBitDo(ebd(b9 = 0x04), 12)!![2].toInt() and 0xff)
-        assertEquals(0x40, XboxReport.fromEightBitDo(ebd(b9 = 0x20), 12)!![2].toInt() and 0xff)
-        assertEquals(0x80, XboxReport.fromEightBitDo(ebd(b9 = 0x40), 12)!![2].toInt() and 0xff)
-        // D-pad up-right
-        assertEquals(0x09, XboxReport.fromEightBitDo(ebd(hat = 1), 12)!![2].toInt() and 0xff)
-    }
-
-    @Test fun eightBitDoSticksAndTriggers() {
-        val x = XboxReport.fromEightBitDo(ebd(lx = 0xff, ly = 0x00, rt = 0xff, lt = 0x80), 12)!!
-        fun s16(i: Int) = (x[i].toInt() and 0xff) or (x[i + 1].toInt() shl 8)
-        assertTrue(s16(6) > 32000)          // left stick right
-        assertTrue(s16(8) > 32000)          // left stick up (8BitDo's 0 is up; Xbox's up is positive)
-        assertEquals(0x80, x[4].toInt() and 0xff)   // left trigger
-        assertEquals(0xff, x[5].toInt() and 0xff)   // right trigger
-    }
-
-    @Test fun otherLayoutsAreNotTakenForIt() {
-        assertEquals(null, XboxReport.fromEightBitDo(ebd(id = 0x30), 12))
-        assertEquals(null, XboxReport.fromEightBitDo(ebd(), 8))
-        assertTrue(!XboxReport.eightBitDoAtRest(ebd(lx = 0x00), 12))
+    /**
+     * Android 11 tells controllers of one model apart by the serial number the hid tool makes of
+     * the id: two players sharing one would be a single controller, and the second never appear.
+     */
+    @Test fun noTwoPlayersShareAnId() {
+        val ids = (0 until 4).map { slot ->
+            val id = XboxReport.idFor(slot)
+            assertTrue(XboxReport.registerJson(XboxReport.nameFor(slot), id).startsWith("{\"id\":\"$id\","))
+            assertTrue(XboxReport.reportJson(XboxReport.hidReport(xbox()), id).startsWith("{\"id\":\"$id\","))
+            id
+        }
+        assertEquals(4, ids.toSet().size)
     }
 }

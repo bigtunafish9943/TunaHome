@@ -443,6 +443,7 @@ object TwoUp {
      * drawn small, and the two go back full screen behind it with their sound.
      */
     fun frontApp(context: Context, pkg: String) {
+        if (pkg == context.packageName) endIfBothClosed(context)
         if (!active(context) || pkg == context.packageName || pkg == first(context) || pkg == second(context) || pkg in PASSING) return
         val pm = context.packageManager
         val anApp = try {
@@ -455,6 +456,34 @@ object TwoUp {
         Prefs.of(context).edit().putBoolean(ACTIVE, false).apply()
         val app = context.applicationContext
         worker.execute { if (checkControl(app)) endControlled(app, pkg) }
+    }
+
+    @Volatile private var lookingIfClosed = false
+
+    /**
+     * TunaHome is in front while Two at once is on: if neither of its apps is open any more
+     * (both closed, or stopped by themselves), it's over, and the TV's size and sound go back.
+     */
+    private fun endIfBothClosed(context: Context) {
+        if (!active(context) || lookingIfClosed) return
+        lookingIfClosed = true
+        val app = context.applicationContext
+        main.postDelayed({
+            worker.execute {
+                try {
+                    if (!active(app)) return@execute
+                    // (null: the TV can't be asked, which says nothing about the apps)
+                    val tasks = TvControl.tasks(app) ?: return@execute
+                    if (tasks.any { it.pkg == first(app) || it.pkg == second(app) }) return@execute
+                    Log.i(TAG, "Two at once: both apps have closed; ending Two at once")
+                    Prefs.of(app).edit().putBoolean(ACTIVE, false).apply()
+                    unmuteAll(app)
+                    resetSize(app)
+                } finally {
+                    lookingIfClosed = false
+                }
+            }
+        }, 2000)
     }
 
     /** At start-up: an app muted for Two at once that is no longer on gets its sound back. */
