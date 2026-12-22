@@ -750,12 +750,21 @@ if [ -n "${app2:-}" ]; then
   # reason is still on file afterwards. Last, as it leaves a stop in the log.
   adb shell input keyevent KEYCODE_HOME; sleep 2
   adb shell am force-stop "$PKG"
-  adb shell settings put secure enabled_accessibility_services '""'
+  # Off, then on again (Android takes a stopped app's service off its list a moment later)
+  sleep 3
+  adb shell settings delete secure enabled_accessibility_services > /dev/null
+  adb shell settings put secure accessibility_enabled 0; sleep 3
   adb shell settings put secure enabled_accessibility_services "$PKG/$PKG.HomeButtonService"
   adb shell settings put secure accessibility_enabled 1
-  sleep 6
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    [ -n "$(adb shell pidof $PKG | tr -d '\r')" ] && break
+    sleep 2
+  done
+  sleep 4
   if [ -z "$(adb shell pidof $PKG | tr -d '\r')" ]; then
     echo "SCENARIO skipped: a stop with no screen open is on file (the service didn't start by itself)"; scenarios_skipped=$((scenarios_skipped + 1))
+    echo "    services on: $(adb shell settings get secure enabled_accessibility_services | tr -d '\r')"
+    adb logcat -d | grep -iE "AccessibilityManager|$PKG" | tail -8 | cut -c1-220 | sed 's/^/    /'
   else
     screens=$(adb shell dumpsys activity activities | tr -d '\r' | grep -cE "\* Hist .*$PKG/")
     adb logcat -c || true
