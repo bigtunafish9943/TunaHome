@@ -60,6 +60,10 @@ object XboxPad {
     @Volatile var lastProblem: String? = null
         private set
     private val claimTries = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** Since when each adapter's controller interface has been refused (uptime ms). */
+    private val refusedSince = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** Why each adapter hasn't started yet, for the Controller page (a string resource). */
+    private val whyNot = java.util.concurrent.ConcurrentHashMap<String, Int>()
     const val MAX_PADS = 4
     @Volatile private var toldAboutControl = false
     @Volatile private var padFailures = 0
@@ -115,6 +119,9 @@ object XboxPad {
                 androidHasIt(d) -> context.getString(R.string.controller_device_android)
                 lent -> context.getString(R.string.controller_device_game)
                 !usb.hasPermission(d) -> context.getString(R.string.controller_device_no_usb)
+                whyNot[d.deviceName] != null -> context.getString(whyNot[d.deviceName]!!)
+                lastProblem == "shell" && hidFailed -> context.getString(R.string.controller_pad_failed, d.productName ?: "")
+                lastProblem == "shell" -> context.getString(R.string.controller_device_no_tv_link)
                 else -> context.getString(R.string.controller_device_starting)
             }
             title to status
@@ -658,7 +665,10 @@ object XboxPad {
             Log.w(TAG, "Xbox pad: already ${running.size} controllers; ${device.productName} is left out")
             return
         }
-        val connection = usb.openDevice(device) ?: return
+        val connection = usb.openDevice(device) ?: run {
+            whyNot[device.deviceName] = R.string.controller_device_no_open
+            return
+        }
         var iface: UsbInterface? = null
         for (i in 0 until device.interfaceCount) {
             val f = device.getInterface(i)
@@ -672,7 +682,20 @@ object XboxPad {
         // Xbox mode: a plain claim, never taken from another app (TunaReceive in a game) that has
         // it. An 8BitDo in its own mode: taken from Android's driver (which makes nothing of it),
         // only while no game has it (TunaReceive asks TunaHome to let go before it takes it)
-        if (iface == null || lent || !connection.claimInterface(iface, hid)) {
+        var claimed = iface != null && !lent && connection.claimInterface(iface, hid)
+        if (!claimed && iface != null && !lent && !hid) {
+            // Refused for a few seconds while no game has it (TunaReceive asks TunaHome to let go
+            // first, and gives it back with word after): a driver on the TV holds it and makes
+            // nothing of it (some adapters' firmware), so it's taken from that driver, as
+            // TunaReceive does in a game
+            val since = refusedSince.getOrPut(device.deviceName) { SystemClock.uptimeMillis() }
+            if (SystemClock.uptimeMillis() - since > 3000) {
+                claimed = connection.claimInterface(iface, true)
+                Log.i(TAG, "Xbox pad: ${device.productName} held by a driver on the TV that does nothing with it; taken from it: $claimed")
+            }
+        }
+        if (!claimed) {
+            whyNot[device.deviceName] = if (iface == null) R.string.controller_device_no_open else R.string.controller_device_refused
             Log.w(TAG, "Xbox pad: couldn't take the controller (something else has it)")
             connection.close()
             // TunaReceive may still be letting go of it: a few more tries
@@ -683,6 +706,9 @@ object XboxPad {
             return
         }
         claimTries.remove(device.deviceName)
+        refusedSince.remove(device.deviceName)
+        whyNot.remove(device.deviceName)
+        if (iface == null) return
         var input: UsbEndpoint? = null
         var output: UsbEndpoint? = null
         for (i in 0 until iface.endpointCount) {

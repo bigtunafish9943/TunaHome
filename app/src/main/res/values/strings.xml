@@ -1351,6 +1351,9 @@
     <string name="controller_device_android">Android runs it itself</string>
     <string name="controller_device_game">With a TunaReceive game</string>
     <string name="controller_device_no_usb">TunaHome hasn\'t got USB access to it yet</string>
+    <string name="controller_device_no_open">Android won\'t let TunaHome open it (select to try now)</string>
+    <string name="controller_device_refused">Something on the TV holds it; TunaHome takes it over in a few seconds (select to try now)</string>
+    <string name="controller_device_no_tv_link">TunaHome can\'t reach the TV\'s debugging connection to pass it on: set up Control the TV</string>
     <string name="controller_device_starting">Starting (select to try now)</string>
     <string name="controller_several">%1$d controllers</string>
     <string name="controller_pad_failed">%1$s in Xbox mode: the TV didn\'t make the controller for Android. Select this to start it again.</string>
