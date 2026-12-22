@@ -43,9 +43,6 @@
     <string name="set_seasonal_on">On. Halloween in October, Autumn in November, Winter from December to 15 January, Summer from 21 June to the end of August.</string>
     <string name="set_seasonal_off">Off. Your chosen theme all year.</string>
 
-    <string name="set_phone_apps">Mobile apps</string>
-    <string name="set_phone_apps_on">Shown in their own row. These are apps not made for TV, so some may be awkward with a remote.</string>
-    <string name="set_phone_apps_off">Hidden.</string>
     <string name="set_hidden">Hidden apps</string>
     <string name="set_hidden_none">None. Hold select on an app to hide it.</string>
     <plurals name="set_hidden_count">
@@ -60,7 +57,6 @@
     <string name="set_order_confirm">Put TV apps and mobile apps back in A to Z order? Your favourites keep their order.</string>
     <string name="set_order_reset">Put back in A to Z order</string>
 
-    <string name="set_wallpaper">Wallpaper</string>
     <string name="set_wallpaper_none">None. The theme\'s colours are showing.</string>
     <string name="set_wallpaper_set">Your picture is showing behind the home screen.</string>
     <string name="wallpaper_choose">Choose a picture</string>
@@ -76,7 +72,6 @@
     <string name="font_mono">Typewriter</string>
     <string name="font_casual">Handwritten</string>
     <string name="set_text_size">Text size</string>
-    <string name="set_tile_size">Icon size</string>
     <string name="size_small">Small</string>
     <string name="size_medium">Medium</string>
     <string name="size_large">Large</string>
@@ -285,10 +280,6 @@
     <string name="tile_style_banner">TV picture (or icon)</string>
     <string name="tile_style_icon">Icon</string>
     <string name="tile_style_icon_name">Icon and name</string>
-    <string name="set_icon_pack">Icon pack</string>
-    <string name="icon_pack_none">The apps\' own icons</string>
-    <string name="icon_pack_none_installed">None installed</string>
-    <string name="icon_pack_how">Icon packs are apps that redraw every app\'s icon in one style. Install one made for phone launchers (most work, such as those for Nova Launcher), then choose it here. Set Icon style to \"Icon\" to see them on every app.</string>
     <string name="pack_get">Get icon packs</string>
     <string name="pack_get_summary">Free, open-source icon packs from F-Droid and IzzyOnDroid, installed for you.</string>
     <string name="pack_entry">%1$s: %2$s</string>
@@ -302,13 +293,8 @@
     <string name="pack_not_found">F-Droid doesn\'t have this pack any more.</string>
     <string name="pack_too_big">The file is far bigger than an icon pack should be, so it was stopped.</string>
     <string name="pack_wrong_file">The file downloaded wasn\'t the icon pack asked for, so it wasn\'t installed.</string>
-    <string name="pack_installed">Icon pack installed. Go back to TunaHome settings to see it.</string>
     <string name="pack_not_installed">The icon pack wasn\'t installed.</string>
     <string name="pack_now_using">Now using the new icon pack, with icons shown on every app.</string>
-    <string name="pack_show_icons_title">Show icons instead of TV pictures?</string>
-    <string name="pack_show_icons_body">Icon packs change apps\' icons, but your apps are showing their TV pictures, so most won\'t change. Show every app\'s icon instead?</string>
-    <string name="pack_show_icons">Show icons</string>
-    <string name="pack_keep_pictures">Keep TV pictures</string>
     <string name="pack_arcticons">white line drawings, for dark screens</string>
     <string name="pack_arcticons_black">black line drawings, for light cards</string>
     <string name="pack_arcticons_daynight">line drawings that suit dark and light</string>
@@ -1242,13 +1228,11 @@
     <string name="watch_next_access_off">Not allowed yet: select to let TunaHome read TV listings, which Watch Next needs</string>
     <string name="two_up_title">Two at once</string>
     <string name="two_up_summary">Two TV apps on screen together, each in its own window</string>
-    <string name="two_up_setup">Android can put two apps on screen together, each in its own window, but on a TV it stays off until two developer settings are on.\n\n1. In the TV\'s Settings, open Developer options (Device Preferences). If it isn\'t there, open About and select Build seven times.\n2. Turn on <b>Force activities to be resizable</b> and <b>Enable freeform windows</b>.\n3. Restart the TV.\n\nIf Enable freeform windows isn\'t listed, run these once from a PC with adb:\nadb shell settings put global enable_freeform_support 1\nadb shell settings put global force_resizable_activities 1\n\nTo undo: turn both off (or put 0 in place of 1) and restart the TV. Everything opens full screen again.\n\nWhether an app keeps playing while the other plays is up to that app, and some protected video may not show in a window.</string>
     <string name="two_up_not_ready_short">Two at once isn\'t set up yet: TunaHome settings, Two at once.</string>
     <string name="two_up_open_developer">Open developer options</string>
     <string name="two_up_no_developer">Developer options aren\'t on yet: in Settings, open About and select Build seven times.</string>
     <string name="two_up_start">Open %1$s and %2$s</string>
     <string name="two_up_remote_to">Remote to %1$s</string>
-    <string name="two_up_end">Back to %1$s full screen</string>
     <string name="two_up_choose">Choose the two apps</string>
     <string name="two_up_pick_first">The big window (it gets the remote)</string>
     <string name="two_up_pick_second">The second window</string>
@@ -1444,7 +1428,6 @@
     <string name="corner_start">Play %1$s in the game corner</string>
     <string name="corner_play">Play in a corner</string>
     <string name="corner_starting">Starting in a corner, muted. Open your show now; it keeps the sound.</string>
-    <string name="corner_needs_receiver">PC in a corner needs TunaReceive on this TV.</string>
     <string name="corner_no_games">No PC apps yet</string>
     <string name="corner_no_games_long">Open TunaReceive and pick your PC once, so its apps are listed here. Add a show as a website in TunaStream (Apps, Add a website).</string>
     <string name="remote_title">Phone remote</string>

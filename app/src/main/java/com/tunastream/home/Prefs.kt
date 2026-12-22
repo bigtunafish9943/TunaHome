@@ -8,7 +8,6 @@ object Prefs {
     private const val FILE = "tunahome"
     private const val FAVOURITES = "favourites"
     private const val HIDDEN = "hidden"
-    private const val PHONE_APPS = "show_phone_apps"
     private const val REPLACE_STOCK = "replace_stock"
     private const val WALLPAPER_STAMP = "wallpaper_stamp"
 
@@ -33,13 +32,6 @@ object Prefs {
 
     fun setHidden(context: Context, packages: Set<String>) {
         of(context).edit().putStringSet(HIDDEN, HashSet(packages)).apply()
-        appsChanged = true
-    }
-
-    fun showPhoneApps(context: Context): Boolean = of(context).getBoolean(PHONE_APPS, true)
-
-    fun setShowPhoneApps(context: Context, show: Boolean) {
-        of(context).edit().putBoolean(PHONE_APPS, show).apply()
         appsChanged = true
     }
 

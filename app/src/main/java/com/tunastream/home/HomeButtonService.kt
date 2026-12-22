@@ -141,6 +141,7 @@ class HomeButtonService : AccessibilityService() {
 
     override fun onDestroy() {
         guardHandler.removeCallbacks(guardTick)
+        guardHandler.removeCallbacks(backHold)
         pcLink.stop()
         pointer.off(false)
         PhoneRemote.stop()

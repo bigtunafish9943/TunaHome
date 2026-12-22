@@ -14,7 +14,6 @@ import java.io.InputStreamReader
  *   mode <taskId> <mode> [back]   -> 1 full screen, 5 window ("back": without bringing it forward)
  *   place <taskId> <l> <t> <r> <b>
  *   front <taskId>
- *   keep <topId> <focusId>          -> the first stays on top in sight, the second gets the remote
  *   focusable <taskId> 0|1          -> whether it may take the remote
  *   focus                           -> "focus <package>": the app whose window has the remote now
  *   usb-grant <package> <uid>       -> each controller adapter in Xbox mode: the app may always use
@@ -55,7 +54,6 @@ object ShellTool {
             "mode" -> ok(setMode(p[1].toInt(), p[2].toInt(), p.getOrNull(3) != "back"))
             "place" -> ok(place(p[1].toInt(), Rect(p[2].toInt(), p[3].toInt(), p[4].toInt(), p[5].toInt())))
             "front" -> ok(front(p[1].toInt()))
-            "keep" -> keep(p[1].toInt(), p[2].toInt())
             "focusable" -> ok(focusable(p[1].toInt(), p[2] == "1"))
             "usb-grant" -> usbGrant(p[1], p[2].toInt())
             "focus" -> "focus ${currentFocus()?.substringAfter(" u0 ", "")?.substringBefore("/")?.takeIf { it.isNotEmpty() } ?: "-"}\nok"
@@ -73,15 +71,8 @@ object ShellTool {
 
     /** Every task on the screen, newest first. */
     private fun tasks(): String {
-        @Suppress("UNCHECKED_CAST")
-        val list = try {
-            method("getTasks", Int::class.javaPrimitiveType!!).invoke(service, 30)
-        } catch (e: NoSuchMethodException) {
-            method("getFilteredTasks", Int::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!)
-                .invoke(service, 30, false)
-        } as List<Any>
         val out = StringBuilder()
-        for (info in list) {
+        for (info in rawTasks()) {
             val c = info.javaClass
             val id = c.getField("taskId").getInt(info)
             val base = (c.getField("baseActivity").get(info) as? android.content.ComponentName)
@@ -126,9 +117,7 @@ object ShellTool {
         return true
     }
 
-    // A window that stays on top without the remote (the corner one, while the big one under it
-    // has the remote): Android gives the remote to the top window that may take it, so the top
-    // one is made one that may not, and put back on top. Android 11's window organizer does it.
+    // Android 11's window organizer: which window is on top, and whether one may take the remote
 
     private fun rawTasks(): List<Any> {
         @Suppress("UNCHECKED_CAST")
@@ -159,50 +148,6 @@ object ShellTool {
         val t = token(taskId)
         transaction { wct, c, tc -> c.getMethod("setFocusable", tc, Boolean::class.javaPrimitiveType!!).invoke(wct, t, on) }
         return true
-    }
-
-    /** [top] stays on top, where it can be seen, and [focus] (under it) gets the remote. */
-    private fun keep(top: Int, focus: Int): String {
-        val t = token(top)
-        val pkg = packageOf(focus)
-        front(focus)
-        transaction { wct, c, tc -> c.getMethod("setFocusable", tc, Boolean::class.javaPrimitiveType!!).invoke(wct, t, false) }
-        // Back on top: by the organizer where it allows it, otherwise as a window brought forward
-        // (which, as it may no longer take the remote, leaves the remote where it is)
-        val how = try {
-            transaction { wct, c, tc -> c.getMethod("reorder", tc, Boolean::class.javaPrimitiveType!!).invoke(wct, t, true) }
-            null
-        } catch (e: Throwable) {
-            val cause = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
-            setMode(top, 5, true)
-            "raised (${cause.javaClass.simpleName})"
-        }
-        // Where the remote really is: some TVs give it to whatever window is on top, whatever the
-        // organizer says. Then this is undone (the caller brings the other forward instead), so
-        // the remote always ends up where it was sent.
-        var f: String? = null
-        for (i in 0 until 8) {
-            Thread.sleep(150)
-            f = currentFocus()
-            if (pkg != null && f != null && !f.contains("$pkg/")) break
-        }
-        if (pkg != null && f != null && !f.contains("$pkg/")) {
-            // Undone: the corner one may take the remote again, and the other goes on top by the
-            // organizer (Android takes it as focused already, so bringing it forward the usual
-            // way would do nothing), where it has the remote
-            val ft = token(focus)
-            transaction { wct, c, tc ->
-                c.getMethod("setFocusable", tc, Boolean::class.javaPrimitiveType!!).invoke(wct, t, true)
-                c.getMethod("reorder", tc, Boolean::class.javaPrimitiveType!!).invoke(wct, ft, true)
-            }
-            try {
-                front(focus)
-            } catch (e: Throwable) {
-                // On top already, which is what counts
-            }
-            return "error the remote stayed with the window on top (${f.substringAfter("u0 ").substringBefore("/")}); the other brought forward instead"
-        }
-        return if (how == null) "ok" else "$how\nok"
     }
 
     /**
@@ -240,10 +185,6 @@ object ShellTool {
             out.append("granted ${device.deviceName}\n")
         }
         return out.append("ok").toString()
-    }
-
-    private fun packageOf(taskId: Int): String? = rawTasks().firstOrNull { it.javaClass.getField("taskId").getInt(it) == taskId }?.let {
-        ((it.javaClass.getField("baseActivity").get(it) ?: it.javaClass.getField("topActivity").get(it)) as? android.content.ComponentName)?.packageName
     }
 
     /** The window with the remote now, as the window manager says ("Window{... u0 pkg/activity}"). */

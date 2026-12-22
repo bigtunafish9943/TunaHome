@@ -1,5 +1,6 @@
 package com.tunastream.home
 
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Rect
@@ -14,7 +15,20 @@ import android.view.ViewGroup
  */
 object QuietDialog {
     class Builder(context: Context) : AlertDialog.Builder(context) {
+        private val host = context as? Activity
+
         override fun create(): AlertDialog = super.create().also { install(it) }
+
+        /**
+         * Not on a screen that has closed (or was made again) while something was being looked
+         * up: Android stops the whole app for a pop-up with no screen to belong to.
+         */
+        override fun show(): AlertDialog {
+            if (host != null && (host.isFinishing || host.isDestroyed)) {
+                return create().also { it.create() }
+            }
+            return super.show()
+        }
     }
 
     private fun install(dialog: AlertDialog) {

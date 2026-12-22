@@ -107,13 +107,6 @@ object TvControl {
 
     fun front(context: Context, taskId: Int) = done(ask(context, "front $taskId"))
 
-    /** [top] stays on top where it can be seen while [focus], under it, gets the remote. */
-    fun keepOnTop(context: Context, top: Int, focus: Int): Boolean {
-        val answer = ask(context, "keep $top $focus")
-        answer?.dropLast(1)?.forEach { Log.i(TAG, "TV control: keep: $it") }
-        return done(answer)
-    }
-
     /**
      * TunaHome may always use each controller adapter in Xbox mode that's plugged in, and is its
      * app: Android never asks about it again. The number given access, or null if the TV
@@ -129,7 +122,7 @@ object TvControl {
     fun focusedPackage(context: Context): String? =
         ask(context, "focus")?.firstOrNull { it.startsWith("focus ") }?.removePrefix("focus ")?.trim()?.takeIf { it != "-" }
 
-    /** Whether a window may take the remote (one kept on top by [keepOnTop] may not, until this). */
+    /** Whether a window may take the remote (older versions could leave one that may not). */
     fun focusable(context: Context, taskId: Int, on: Boolean) = done(ask(context, "focusable $taskId ${if (on) 1 else 0}"))
 
     /** An app's sound on or off (Android mutes everything it plays while off). Kept until changed. */

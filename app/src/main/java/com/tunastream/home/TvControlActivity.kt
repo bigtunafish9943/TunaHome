@@ -16,7 +16,6 @@ class TvControlActivity : Activity() {
     private var staying = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        CrashLog.install(this)
         super.onCreate(savedInstanceState)
         thread(name = "TunaHome TV control") {
             val state = TvShell.state(this)

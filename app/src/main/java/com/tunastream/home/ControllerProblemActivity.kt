@@ -13,7 +13,6 @@ import android.widget.Toast
  */
 class ControllerProblemActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        CrashLog.install(this)
         super.onCreate(savedInstanceState)
         val state = XboxPad.state(this)
         val name = XboxPad.deviceName(this) ?: getString(R.string.controller_adapter)

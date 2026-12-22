@@ -23,16 +23,18 @@ jobs:
       signed: ${{ steps.ks.outputs.present }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           # The whole history and tags, so release notes can list every change since the last release
           fetch-depth: 0
 
       - name: Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
+          # What Gradle downloaded last time, so a download server's bad moment matters less
+          cache: gradle
 
       # The runner already has the Android SDK; install only what this app builds against.
       - name: SDK packages
@@ -42,6 +44,17 @@ jobs:
           yes | "$SDKMANAGER" --licenses > /dev/null || true
           "$SDKMANAGER" --install "platforms;android-36" "build-tools;35.0.0" > /dev/null
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+      # The download servers sometimes don't answer: a few tries, before the real build
+      - name: Get what the build needs
+        run: |
+          chmod +x ./gradlew
+          for attempt in 1 2 3; do
+            ./gradlew :app:dependencies -q > /dev/null && exit 0
+            echo "Attempt $attempt failed; trying again shortly"
+            sleep $((attempt * 20))
+          done
+          exit 1
 
       - name: Release secrets present
         id: ks
@@ -95,7 +108,7 @@ jobs:
           ls -l out
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: TunaHome-apk
           path: out/*.apk
@@ -106,13 +119,13 @@ jobs:
   tv-check:
     needs: apk
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Get the APK
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: TunaHome-apk
           path: out
@@ -125,6 +138,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Run on an Android TV emulator
+        id: tv
+        continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
@@ -136,9 +151,30 @@ jobs:
           disable-animations: false
           script: .github/scripts/check-on-tv.sh "$(ls out/*.apk | head -1)" tv-check
 
+      # Only when the emulator itself never came up: a check that failed is never tried again
+      - name: Run again if the emulator didn't start
+        id: again
+        if: steps.tv.outcome == 'failure' && hashFiles('tv-check/started') == ''
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          force-avd-creation: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: false
+          script: .github/scripts/check-on-tv.sh "$(ls out/*.apk | head -1)" tv-check
+
+      - name: The check passed
+        if: steps.tv.outcome == 'failure' && steps.again.outcome != 'success'
+        run: |
+          echo "The check on the Android TV emulator failed: see the step above" >&2
+          exit 1
+
       - name: Keep the screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: tv-check
           path: tv-check
@@ -151,13 +187,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           # The whole history and tags, so release notes can list every change since the last release
           fetch-depth: 0
 
       - name: Get the APK
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: TunaHome-apk
           path: out
@@ -165,7 +201,7 @@ jobs:
       # The emulator's screenshots go with the release too, as one zip (the updater only
       # ever takes the APK)
       - name: Get the screenshots
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: tv-check
           path: tv-check

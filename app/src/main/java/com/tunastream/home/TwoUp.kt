@@ -45,8 +45,6 @@ object TwoUp {
     private const val OWN = "two_up_own_"
     private const val CONTROL_OK = "two_up_control_ok"
     private const val FOCUS = "two_up_focus"
-    /** The window kept in sight on top without the remote (a task id), while there is one. */
-    private const val KEPT = "two_up_kept"
     private const val FIT = "two_up_fit"
     private const val DENSITY_SET = "two_up_density_set"
     /** When the TV last started, as of Two at once starting: a restart since means it's over. */
@@ -140,6 +138,16 @@ object TwoUp {
 
     fun save(context: Context, first: String, second: String, layout: Int) {
         Prefs.of(context).edit().putString(FIRST, first).putString(SECOND, second).putInt(LAYOUT, layout).apply()
+    }
+
+    /** All of a saved pair's choices at once (nothing on screen changes until it's started). */
+    fun save(context: Context, pair: TwoUpApp.Pair2) {
+        save(context, pair.first, pair.second, pair.layout)
+        val edit = Prefs.of(context).edit().putInt(SOUND, pair.sound)
+        if (pair.layout == CORNER) {
+            edit.putInt(CORNER_PLACE, pair.cornerPlace.coerceIn(0, 3)).putInt(CORNER_SIZE, pair.cornerSize.coerceIn(0, 2)).remove(CORNER_OWN)
+        }
+        edit.apply()
     }
 
     fun label(context: Context, pkg: String?): String = try {
@@ -281,6 +289,13 @@ object TwoUp {
             putInPlace(context, task, which)
             placed.add(task.id)
         }
+        if (placed.isEmpty()) {
+            // Neither opened (said already): the TV's size and sound as they were
+            Prefs.of(context).edit().putBoolean(ACTIVE, false).apply()
+            unmuteAll(context)
+            resetSize(context)
+            return true
+        }
         // The last one placed gets the remote (the first, or in a corner the corner one)
         placed.lastOrNull()?.let { TvControl.front(context, it) }
         settle(context)
@@ -416,7 +431,11 @@ object TwoUp {
         val a = first(context) ?: return
         val b = second(context) ?: return
         val sound = soundNow(context)
+        // An app of the pair before these gets its sound back (tried again later if it can't now)
         val muted = HashSet<String>()
+        Prefs.of(context).getStringSet(MUTED, emptySet())?.filter { it != a && it != b }?.forEach {
+            if (!TvControl.setSound(context, it, true)) muted.add(it)
+        }
         TvControl.setSound(context, a, sound != SOUND_SECOND)
         if (sound == SOUND_SECOND) muted.add(a)
         TvControl.setSound(context, b, sound != SOUND_FIRST)
@@ -452,10 +471,26 @@ object TwoUp {
             false
         }
         if (!anApp) return
-        Log.i(TAG, "Two at once: $pkg opened on top; ending Two at once")
-        Prefs.of(context).edit().putBoolean(ACTIVE, false).apply()
         val app = context.applicationContext
-        worker.execute { if (checkControl(app)) endControlled(app, pkg) }
+        worker.execute {
+            if (!active(app) || pkg == first(app) || pkg == second(app)) return@execute
+            // An app being put away (its place taken by another) says it came up as well: only
+            // one that's really in front counts
+            if (oneOfTheTwoHasRemote(app)) return@execute
+            Log.i(TAG, "Two at once: $pkg opened on top; ending Two at once")
+            Prefs.of(app).edit().putBoolean(ACTIVE, false).apply()
+            if (checkControl(app)) endControlled(app, pkg)
+        }
+    }
+
+    /** As the TV says, looked at twice (the remote may just be on its way to another app). */
+    private fun oneOfTheTwoHasRemote(context: Context): Boolean {
+        for (look in 0..1) {
+            if (look > 0) Thread.sleep(700)
+            val now = TvControl.focusedPackage(context) ?: return false
+            if (now != first(context) && now != second(context)) return false
+        }
+        return true
     }
 
     @Volatile private var lookingIfClosed = false
@@ -816,7 +851,18 @@ object TwoUp {
     fun start(context: Context, first: String, second: String, layout: Int, done: () -> Unit = {}, notReady: () -> Unit = {}) {
         val app = context.applicationContext
         worker.execute {
-            val controlled = startControlled(app, first, second)
+            val controlled = try {
+                startControlled(app, first, second)
+            } catch (e: Exception) {
+                // Something unexpected from the TV: noted, and the menu that asked still closes
+                Log.e(TAG, "Two at once: starting went wrong", e)
+                CrashLog.note(app, e)
+                if (!active(app)) {
+                    unmuteAll(app)
+                    resetSize(app)
+                }
+                true
+            }
             main.post {
                 if (controlled) {
                     done()
@@ -827,28 +873,23 @@ object TwoUp {
         }
     }
 
-    private fun area(context: Context, t: TvControl.Task): Rect = if (t.mode == TvControl.WINDOW) t.bounds else screen(context)
-
     /**
      * The remote to [target], which comes to the front. (Keeping a smaller window over it in
      * sight, without the remote, was tried: Android 11 gives the remote back to the window on
      * top after a moment, so the remote would stay where it was. The remote going where it's
      * sent comes first.)
      */
-    @Suppress("UNUSED_PARAMETER")
-    private fun giveRemote(context: Context, target: TvControl.Task, other: TvControl.Task?) {
-        Prefs.of(context).edit().remove(KEPT).apply()
+    private fun giveRemote(context: Context, target: TvControl.Task) {
         TvControl.focusable(context, target.id, true)
         TvControl.front(context, target.id)
     }
 
-    /** Both may take the remote again (the start of a layout, and the end). */
+    /** Both may take the remote (older versions could leave one that may not). */
     private fun allFocusable(context: Context) {
         val a = first(context)
         val b = second(context)
         TvControl.tasks(context)?.filter { it.pkg == a || it.pkg == b || it.mode == TvControl.WINDOW }
             ?.forEach { TvControl.focusable(context, it.id, true) }
-        Prefs.of(context).edit().remove(KEPT).apply()
     }
 
     /** Gives the remote to one of the two (it comes to the front, in its own window). */
@@ -860,8 +901,7 @@ object TwoUp {
             val tasks = if (controlled(app) || checkControl(app)) TvControl.tasks(app) else null
             val task = tasks?.firstOrNull { it.pkg == pkg }
             if (task != null) {
-                val otherPkg = if (which == 0) second(app) else first(app)
-                giveRemote(app, task, tasks.firstOrNull { it.pkg == otherPkg })
+                giveRemote(app, task)
                 if (sound(app) == SOUND_FOLLOW && active(app)) applySound(app)
             } else {
                 // The window that's already there comes to the front
@@ -885,13 +925,12 @@ object TwoUp {
                 val ta = tasks.firstOrNull { it.pkg == a }
                 val tb = tasks.firstOrNull { it.pkg == b }
                 // The one with the remote now: as the TV says, which is what counts; otherwise the
-                // one in front (newest first), except a window kept in sight on top, which hasn't got it
+                // one in front (newest first)
                 val focused = TvControl.focusedPackage(app)
-                val kept = Prefs.of(app).getInt(KEPT, -1)
                 val now = when {
                     focused != null && focused == a && ta != null -> ta
                     focused != null && focused == b && tb != null -> tb
-                    else -> tasks.firstOrNull { (it.pkg == a || it.pkg == b) && it.id != kept }
+                    else -> tasks.firstOrNull { it.pkg == a || it.pkg == b }
                 }
                 // The other one; if it has closed (or stopped) since, it's opened again in its window
                 val wantSecond = now?.pkg == a || ta == null && tb == null
@@ -899,7 +938,7 @@ object TwoUp {
                     ?: openAndFind(app, if (wantSecond) b else a)?.also { putInPlace(app, it, if (wantSecond) 1 else 0) }
                     ?: return@execute
                 Log.i(TAG, "Two at once: the remote from ${now?.pkg} to ${target.pkg}")
-                giveRemote(app, target, if (target.pkg == a) tb else ta)
+                giveRemote(app, target)
                 Prefs.of(app).edit().putInt(FOCUS, if (target.pkg == a) 0 else 1).apply()
                 if (sound(app) == SOUND_FOLLOW) applySound(app)
                 val bounds = if (target.mode == TvControl.WINDOW) target.bounds else screen(app)
@@ -957,7 +996,6 @@ object TwoUp {
  */
 class TwoUpActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        CrashLog.install(this)
         super.onCreate(savedInstanceState)
         // From the automatic checks on each build: start these two straight away
         val first = intent.getStringExtra(EXTRA_FIRST)

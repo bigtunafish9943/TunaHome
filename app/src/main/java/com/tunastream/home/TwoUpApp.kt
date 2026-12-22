@@ -81,9 +81,7 @@ object TwoUpApp {
     /** A saved pair's choices made the current ones, then both start. False if it's gone. */
     fun startPair(context: Context, id: String, notReady: () -> Unit): Boolean {
         val pair = pairs(context).firstOrNull { it.id == id } ?: return false
-        TwoUp.save(context, pair.first, pair.second, pair.layout)
-        TwoUp.setSound(context, pair.sound)
-        if (pair.layout == TwoUp.CORNER) TwoUp.setCorner(context, pair.cornerPlace, pair.cornerSize)
+        TwoUp.save(context, pair)
         TwoUp.start(context, pair.first, pair.second, pair.layout, done = {}, notReady = notReady)
         return true
     }

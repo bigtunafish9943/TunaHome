@@ -70,7 +70,6 @@ class CornerActivity : Activity() {
     private var asking = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        CrashLog.install(this)
         super.onCreate(savedInstanceState)
         val withReceiver = Corner.receiverInstalled(this)
         val linked = PcLink.linked(this)

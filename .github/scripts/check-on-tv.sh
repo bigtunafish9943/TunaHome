@@ -53,6 +53,8 @@ home() {
 }
 
 adb wait-for-device
+# From here on a failure is TunaHome's (or an emulator app's), not the emulator failing to start
+mkdir -p "${2:-tv-check}"; touch "${2:-tv-check}/started"
 adb shell settings put global stay_on_while_plugged_in 7 || true
 adb logcat -c || true
 adb logcat -b crash -c || true
@@ -624,15 +626,14 @@ if [ -n "${app2:-}" ]; then
   [ "${p1%% *}" = 1 ] && scen "corner: the big one full screen" ok || scen "corner: the big one full screen" "$p1"
   [ "$p2" = "5 1239 48 1872 404" ] && scen "corner: top right, medium" ok || scen "corner: top right, medium" "$p2"
   [ "$(front_of)" = "$app2" ] && scen "corner: the corner one on top" ok || scen "corner: the corner one on top" "$(front_of)"
-  # The remote to the big one: the corner one stays in sight on top, and the remote is the big one's
+  # The remote to the big one, and back
   focus_on() { adb shell dumpsys window | tr -d '\r' | grep -E "mCurrentFocus=" | head -1; }
   # Which of the two is drawn on top (Android lists windows top first; the task list is by use, not by order on screen)
   top_window() { adb shell dumpsys window windows | tr -d '\r' | grep -oE "Window #[0-9]+ Window\{[0-9a-f]+ u0 [a-zA-Z0-9_.]+" | grep -E " ($app1|$app2)\$" | head -1 | awk '{print $NF}'; }
   two switch 6
-  echo "  focus: $(focus_on)"; adb logcat -d -s TunaHome:I | grep -E "kept in sight|keep:" | tail -2 | sed 's/^/  /'
+  echo "  focus: $(focus_on)"
   top=$(top_window); f=$(focus_on)
   shot 31b-scenario-corner-remote-on-big 1
-  # The remote must be the big one's; the corner one staying in sight too is what the TV allows
   echo "$f" | grep -q "$app1" && scen "corner: remote to the big one" ok || scen "corner: remote to the big one" "on top: $top; $f"
   [ "$top" = "$app1" ] && scen "corner: the one with the remote in front" ok || scen "corner: the one with the remote in front" "on top: $top"
   two switch 6
@@ -675,6 +676,37 @@ if [ -n "${app2:-}" ]; then
     echo "SCENARIO skipped: another app ends it (no third app on this emulator)"
   fi
 
+  # 9b. A pair started while another is on (as a saved pair's card does): the app that isn't in the
+  # new pair gets its sound back, though it filled the screen, and its going away ends nothing
+  if [ -n "$third" ]; then
+    clear_tasks "$third"
+    two "$app1,$app2,3" 14
+    two sound:2 5
+    before=$(muted "$app1" && echo muted || echo "not muted")
+    two "$app2,$third,1" 16
+    sleep 3
+    if [ "$before" = muted ] && ! muted "$app1"; then scen "a pair replaced by another: its sound back" ok; else scen "a pair replaced by another: its sound back" "$before before; $(muted "$app1" && echo "still muted after" || echo "not muted after")"; fi
+    if has "Two at once: $app1 opened on top" adb logcat -d -s TunaHome:I; then scen "a pair replaced by another: stays on" "the old app ended it" strict; else scen "a pair replaced by another: stays on" ok; fi
+    p1=$(place_of "$app2")
+    [ "${p1%% *}" = 5 ] && scen "a pair replaced by another: in its window" ok || scen "a pair replaced by another: in its window" "$p1"
+    two end 10
+    two sound:0 4
+    if muted "$app1" || muted "$app2" || muted "$third"; then scen "a pair replaced by another: all sound back at the end" "still muted: $(for x in "$app1" "$app2" "$third"; do muted "$x" && echo "$x"; done)" strict; else scen "a pair replaced by another: all sound back at the end" ok; fi
+  fi
+
+  # 9c. The TV's size changing while the see-through menu is up (starting Two at once does that):
+  # the menu stays the one it was, instead of being made again over the apps
+  adb logcat -b events -c > /dev/null 2>&1 || true
+  adb shell am start -n "$PKG/.TwoUpActivity" > /dev/null; sleep 5
+  adb shell wm density 200; sleep 4
+  again=$(adb logcat -d -b events | tr -d '\r' | grep -E "relaunch" | grep "TwoUpActivity" | head -1)
+  shown=$(ui_all)
+  key KEYCODE_BACK
+  adb shell wm density reset; sleep 3
+  if [ -n "$again" ]; then scen "the menu stays through a change of size" "made again: $again" strict
+  elif [ -z "$shown" ]; then scen "the menu stays through a change of size" "nothing on screen" strict
+  else scen "the menu stays through a change of size" ok; fi
+
   # 10. One big and one small (the third app closed first, so it can't come back to the front)
   [ -n "$third" ] && clear_tasks "$third"
   two "$app1,$app2,0" 14
@@ -712,6 +744,24 @@ if [ -n "${app2:-}" ]; then
   if grep -q "Process: $PKG" "$OUT/crash-scenarios.txt"; then
     echo "TunaHome stopped with an error during the scenarios:"; grep -A 30 "Process: $PKG" "$OUT/crash-scenarios.txt" | head -60
     scenarios_failed=1
+  fi
+
+  # 12. Stopped (on purpose here) while only the Home button service was running, no screen: the
+  # reason is still on file afterwards. Last, as it leaves a stop in the log.
+  adb shell input keyevent KEYCODE_HOME; sleep 2
+  adb shell am force-stop "$PKG"
+  adb shell settings put secure enabled_accessibility_services '""'
+  adb shell settings put secure enabled_accessibility_services "$PKG/$PKG.HomeButtonService"
+  adb shell settings put secure accessibility_enabled 1
+  sleep 6
+  if [ -z "$(adb shell pidof $PKG | tr -d '\r')" ]; then
+    echo "SCENARIO skipped: a stop with no screen open is on file (the service didn't start by itself)"; scenarios_skipped=$((scenarios_skipped + 1))
+  else
+    screens=$(adb shell dumpsys activity activities | tr -d '\r' | grep -cE "\* Hist .*$PKG/")
+    adb logcat -c || true
+    adb shell am crash "$PKG"; sleep 6
+    adb shell am start -n "$PKG/.TwoUpAppActivity" > /dev/null; sleep 6
+    if has "Last problem on file: .*thread main" adb logcat -d -s TunaHome:I; then scen "a stop with no screen open is on file" ok; else scen "a stop with no screen open is on file" "nothing noted ($screens screens were open)" strict; fi
   fi
 fi
 echo "Scenarios: failed=$scenarios_failed skipped=$scenarios_skipped"

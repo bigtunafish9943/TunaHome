@@ -573,9 +573,6 @@ object XboxPad {
         return all.firstOrNull()?.let { it.productName ?: it.deviceName }
     }
 
-    /** How many of the plugged-in adapters TunaHome is reading now. */
-    fun workingCount() = running.size
-
     /** A short buzz, straight to the controller over USB (while TunaHome has it). False if it can't. */
     fun rumbleTest(): Boolean {
         // Each controller in turn, player 1 first, so it's plain which is which

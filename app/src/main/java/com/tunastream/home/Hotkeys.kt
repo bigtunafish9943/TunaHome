@@ -39,7 +39,7 @@ object Hotkeys {
                 val o = array.getJSONObject(i)
                 val keys = o.getJSONArray("keys").let { k -> (0 until k.length()).map { k.getInt(it) } }
                 Hotkey(keys, o.getInt("presses"), o.optBoolean("everywhere"), o.getString("action"),
-                    if (o.isNull("arg")) null else o.optString("arg", null))
+                    if (o.isNull("arg")) null else o.getString("arg"))
             }.toMutableList()
         } catch (e: Exception) {
             ArrayList()

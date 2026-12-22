@@ -30,7 +30,6 @@ class TwoUpMoveActivity : Activity() {
     private val wanted = AtomicReference<Rect?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        CrashLog.install(this)
         super.onCreate(savedInstanceState)
         which = intent.getIntExtra(EXTRA_WHICH, 0)
         screen = TwoUp.screen(this)
@@ -103,9 +102,10 @@ class TwoUpMoveActivity : Activity() {
     }
 
     override fun onDestroy() {
+        // The apps' size follows the window's new size (once, after the last move)
+        val app = applicationContext
+        worker.execute { TwoUp.refit(app) }
         worker.shutdown()
-        // The apps' size follows the window's new size (once, not at every step)
-        TwoUp.refit(this)
         super.onDestroy()
     }
 

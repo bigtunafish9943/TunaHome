@@ -218,11 +218,6 @@ object Profiles {
         store(context).edit().putString("current", id).putLong("switched_at", System.currentTimeMillis()).commit()
     }
 
-    /** Keeps the person in now saved, so their latest changes are there to come back to. */
-    fun keepCurrent(context: Context) {
-        currentId(context)?.let { Layouts.saveTo(context, fileOf(context, it)) }
-    }
-
     /** Whether TunaHome just started again after a switch (so it shouldn't ask again). */
     fun justSwitched(context: Context): Boolean =
         System.currentTimeMillis() - store(context).getLong("switched_at", 0) < 20_000

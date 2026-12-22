@@ -141,6 +141,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
     <application
+        android:name=".TunaHomeApp"
         android:allowBackup="true"
         android:banner="@drawable/atv_banner"
         android:icon="@mipmap/ic_launcher"
@@ -226,7 +227,7 @@
         <!-- The corner menu (PC in a corner): see-through, over the show, its own task -->
         <activity
             android:name=".CornerActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
+            android:configChanges="density|smallestScreenSize|keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
             android:excludeFromRecents="true"
             android:exported="false"
             android:noHistory="true"
@@ -287,7 +288,7 @@
         <!-- Moving and resizing a Two at once window with the remote -->
         <activity
             android:name=".TwoUpMoveActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
+            android:configChanges="density|smallestScreenSize|keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
             android:excludeFromRecents="true"
             android:exported="false"
             android:taskAffinity="com.tunastream.home.twoupmove"
@@ -301,7 +302,7 @@
         <!-- Letting TunaHome use the TV's debugging connection -->
         <activity
             android:name=".TvControlActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
+            android:configChanges="density|smallestScreenSize|keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
             android:excludeFromRecents="true"
             android:exported="false"
             android:noHistory="true"
@@ -310,7 +311,7 @@
         <!-- A controller that doesn't work: why, and one press to fix it -->
         <activity
             android:name=".ControllerProblemActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
+            android:configChanges="density|smallestScreenSize|keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
             android:excludeFromRecents="true"
             android:exported="false"
             android:noHistory="true"
@@ -320,7 +321,7 @@
              apps (and the automatic checks) for its one-step commands, as the phone remote has -->
         <activity
             android:name=".TwoUpActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
+            android:configChanges="density|smallestScreenSize|keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode"
             android:excludeFromRecents="true"
             android:exported="true"
             android:noHistory="true"
