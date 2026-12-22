@@ -148,8 +148,18 @@ object XboxPad {
         val d = InputDevice.getDevice(id) ?: return@any false
         val pad = (d.sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
             (d.sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
-        pad && d.vendorId == device.vendorId && d.productId == device.productId
+        pad && d.vendorId == device.vendorId && d.productId == device.productId && worksAsController(d)
     }
+
+    /**
+     * Android's device really is a controller: an A button and a stick. Some adapters' other
+     * interface is listed as a joystick under the same IDs (8BitDo's 2.4G adapter with newer
+     * firmware, in Xbox mode) while nothing in it is a controller's: that doesn't count as
+     * Android running the controller.
+     */
+    private fun worksAsController(d: InputDevice): Boolean =
+        d.hasKeys(android.view.KeyEvent.KEYCODE_BUTTON_A).firstOrNull() == true &&
+            d.getMotionRange(android.view.MotionEvent.AXIS_X) != null
 
     /** Every adapter in Xbox mode that Android doesn't run itself, in a steady order. */
     fun wantedAll(context: Context): List<UsbDevice> {
