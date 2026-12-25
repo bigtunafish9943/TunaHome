@@ -215,6 +215,7 @@ class PhoneServer(private val context: Context, private val said: (String) -> Un
         "/api/link" -> link(r.json())
         "/api/look" -> look(r.json())
         "/api/background" -> background(r)
+        "/api/immich" -> immich(r.json())
         "/api/move" -> move(r.json())
         "/api/icon" -> ownIcon(r)
         "/api/icon/remove" -> r.json().getString("key").let { key ->
@@ -424,6 +425,54 @@ class PhoneServer(private val context: Context, private val said: (String) -> Un
         Backdrop.SOURCE.set(context, Backdrop.SOURCE_VIDEOS)
         done(context.getString(if (isVideo) R.string.phone_did_video else R.string.phone_did_picture))
         return JSONObject().put("ok", true)
+    }
+
+    /** Photos from Immich: the server and its key, and which albums. The key is never given back. */
+    private fun immich(j: JSONObject): JSONObject {
+        fun answer(albums: List<Immich.Album>?): JSONObject {
+            val on = Immich.chosen(context).map { it.first }.toSet()
+            val o = JSONObject().put("setUp", Immich.isSetUp(context)).put("address", Immich.address(context))
+                .put("showing", Backdrop.SOURCE.get(context) == Backdrop.SOURCE_IMMICH)
+            albums?.let { list ->
+                o.put("albums", JSONArray().apply {
+                    list.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("count", it.count).put("on", it.id in on)) }
+                })
+            }
+            return o
+        }
+        return try {
+            when (j.optString("do")) {
+                "connect" -> {
+                    val albums = Immich.connect(context, j.getString("address"), j.getString("key"))
+                    done(context.getString(R.string.phone_did_immich))
+                    answer(albums)
+                }
+                "pick" -> {
+                    val ids = j.getJSONArray("ids").let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }
+                    val albums = Immich.albums(context)
+                    val picked = albums.filter { it.id in ids }
+                    Immich.setAlbums(context, picked)
+                    if (picked.isNotEmpty()) {
+                        Backdrop.SOURCE.set(context, Backdrop.SOURCE_IMMICH)
+                        // Asked for now, so anything the key may not do is said here and not on the TV later
+                        Immich.refresh(context)
+                        Immich.saved(context).firstOrNull()?.let { Immich.picture(context, it.id) }
+                        done(context.getString(R.string.phone_did_immich_albums, picked.joinToString(", ") { it.name }))
+                    }
+                    answer(albums).put("photos", Immich.saved(context).size)
+                }
+                "forget" -> {
+                    Immich.forget(context)
+                    if (Backdrop.SOURCE.get(context) == Backdrop.SOURCE_IMMICH) Backdrop.SOURCE.set(context, Backdrop.SOURCE_THEME)
+                    done(context.getString(R.string.phone_did_immich_forgot))
+                    answer(null)
+                }
+                "albums" -> answer(Immich.albums(context))
+                else -> answer(null)
+            }
+        } catch (e: Immich.Failed) {
+            JSONObject().put("error", e.say(context))
+        }
     }
 
     private fun label(key: String) = apps().firstOrNull { it.pkg == key }?.label ?: key

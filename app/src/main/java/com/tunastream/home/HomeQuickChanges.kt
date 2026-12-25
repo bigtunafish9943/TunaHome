@@ -105,6 +105,9 @@ internal fun HomeActivity.quickBackground() {
     val picks = ArrayList<() -> Unit>()
     names.add(getString(R.string.bg_theme)); picks.add { Backdrop.SOURCE.set(this, Backdrop.SOURCE_THEME) }
     names.add(getString(R.string.bg_daily)); picks.add { Backdrop.SOURCE.set(this, Backdrop.SOURCE_DAILY) }
+    if (Immich.chosen(this).isNotEmpty()) {
+        names.add(getString(R.string.bg_immich)); picks.add { Backdrop.SOURCE.set(this, Backdrop.SOURCE_IMMICH) }
+    }
     WallpaperApps.installed(this).forEach { app ->
         names.add(app.name)
         picks.add {

@@ -168,6 +168,17 @@ class Screensaver : DreamService() {
     companion object {
         private const val MOVE_EVERY_MS = 3L * 60 * 1000
 
+        /**
+         * Makes TunaHome the TV's screen saver through Control the TV, when the viewer asks for it.
+         * False when that isn't set up. Slow: off the main thread.
+         */
+        fun choose(context: android.content.Context): Boolean {
+            TvShell.run(context,
+                "settings put secure screensaver_components ${context.packageName}/${Screensaver::class.java.name}",
+                "settings put secure screensaver_enabled 1") ?: return false
+            return isChosen(context)
+        }
+
         /** Whether the TV's screen saver is TunaHome's (false if the TV won't say). */
         fun isChosen(context: android.content.Context): Boolean = try {
             android.provider.Settings.Secure.getString(context.contentResolver, "screensaver_components")

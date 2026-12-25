@@ -431,7 +431,88 @@ function linkTab(main) {
     } }))));
 }
 
+// Photos from the viewer's Immich server
+let immich = null;
+async function immichDo(body) {
+  const r = await fetch("/api/immich", { method: "POST", headers: { "X-Token": token || "", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (r.status === 403) { signOut(); throw new Error("code"); }
+  const j = await r.json();
+  if (j.error) throw new Error(j.error);
+  return j;
+}
+function immichCard() {
+  const card = el("div", { class: "card" });
+  const say = el("p", { class: "note", role: "status" });
+  const busy = async (button, body, then) => {
+    button.disabled = true; say.textContent = "Asking your Immich server…";
+    try { const j = await immichDo(body); say.textContent = ""; then(j); }
+    catch (e) { say.textContent = e.message === "Failed to fetch" ? "Couldn't reach the TV. Is its setup screen still open?" : e.message; }
+    button.disabled = false;
+  };
+  const draw = () => {
+    card.replaceChildren(el("h2", { text: "Photos from Immich", style: "margin:0 0 4px;font-size:17px" }));
+    if (!immich) { card.append(el("p", { class: "note", text: "Loading…" })); return; }
+    if (!immich.setUp) {
+      const address = el("input", { id: "im-address", placeholder: "192.168.1.20:2283", inputmode: "url", autocapitalize: "off", autocorrect: "off", spellcheck: "false" });
+      const key = el("input", { id: "im-key", type: "password", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+      const go = el("button", { class: "b primary", text: "Connect" });
+      go.addEventListener("click", () => {
+        if (!address.value.trim() || !key.value.trim()) { say.textContent = "Fill in both the address and the key."; return; }
+        busy(go, { do: "connect", address: address.value, key: key.value }, j => { immich = j; toast("Connected"); draw(); });
+      });
+      card.append(
+        el("p", { class: "note", text: "Albums from your own Immich server, behind your apps and as TunaHome's screen saver. Add a photo to the album in Immich and it comes up on the TV within minutes." }),
+        el("label", { for: "im-address", text: "Your server's address, as you open it" }), address,
+        el("label", { for: "im-key", text: "API key" }), key,
+        el("p", { class: "note", text: "Make a key in Immich on the web: your picture, Account settings, API keys, New API key. It only needs album.read, asset.read and asset.view. It's kept on this TV only." }),
+        el("div", { style: "margin-top:14px" }, go), say);
+      return;
+    }
+    card.append(el("p", { class: "note", text: "Connected to " + immich.address }));
+    if (!immich.albums) {
+      const again = el("button", { class: "b", text: "Show my albums" });
+      again.addEventListener("click", () => busy(again, { do: "albums" }, j => { immich = j; draw(); }));
+      card.append(el("div", { style: "margin-top:10px" }, again));
+    } else if (!immich.albums.length) {
+      card.append(el("p", { class: "empty", text: "No albums yet. Make one in Immich and add photos to it, then come back here." }));
+    } else {
+      card.append(el("p", { class: "note", text: "Tick the albums to show." }));
+      const list = el("div", { style: "max-height:46vh;overflow:auto;margin-top:6px" });
+      for (const a of immich.albums) {
+        const box = el("input", { type: "checkbox", style: "width:22px;height:22px;flex:none" });
+        box.checked = a.on;
+        box.addEventListener("change", () => { a.on = box.checked; });
+        list.append(el("label", { class: "row", style: "margin:0;color:var(--text);font-size:16px" }, box,
+          el("div", { class: "name" }, a.name, el("small", { text: "  · " + a.count + (a.count === 1 ? " item" : " items") }))));
+      }
+      const show = el("button", { class: "b primary", text: "Show these on the TV" });
+      show.addEventListener("click", () => {
+        const ids = immich.albums.filter(a => a.on).map(a => a.id);
+        if (!ids.length) { say.textContent = "Tick at least one album."; return; }
+        busy(show, { do: "pick", ids }, j => {
+          immich = j; draw();
+          say.textContent = j.photos ? j.photos + (j.photos === 1 ? " photo" : " photos") + " ready. Close the TV's setup screen to see them." : "Those albums have no photos in them yet.";
+          toast("Sent to the TV");
+        });
+      });
+      card.append(list, el("div", { style: "margin-top:12px" }, show));
+    }
+    const forget = el("button", { class: "b", text: "Disconnect" });
+    forget.addEventListener("click", () => {
+      if (confirm("Disconnect Immich? Its key and photos are removed from the TV. Nothing changes in Immich.")) busy(forget, { do: "forget" }, j => { immich = j; draw(); });
+    });
+    card.append(say, el("div", { style: "margin-top:12px" }, forget));
+  };
+  draw();
+  immichDo({ do: "state" }).then(async j => {
+    immich = j; draw();
+    if (j.setUp) { try { immich = await immichDo({ do: "albums" }); draw(); } catch (e) { say.textContent = e.message; } }
+  }).catch(e => { if (e.message !== "code") say.textContent = "Couldn't reach the TV. Is its setup screen still open?"; });
+  return card;
+}
+
 function backgroundTab(main) {
+  main.append(immichCard());
   const input = el("input", { type: "file", accept: "image/*,video/*", multiple: "multiple" });
   const status = el("div", { class: "note" });
   const bar = el("div", null); const progress = el("div", { class: "progress" }, bar);

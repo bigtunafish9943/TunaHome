@@ -161,6 +161,31 @@ object Pictures {
         return small
     }
 
+    /**
+     * A picture that's taller than it is wide, whole in the middle of a [width] x [height] one, on
+     * a dark, soft copy of itself. Any other picture comes back as it is.
+     */
+    fun framed(picture: Bitmap, width: Int, height: Int): Bitmap {
+        if (picture.width >= picture.height) {
+            return picture
+        }
+        val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+        val smooth = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG)
+        // The soft copy: the middle of the picture, as much as fills the screen's shape
+        val tall = minOf(picture.height, maxOf(1, picture.width * height / width))
+        val middle = Bitmap.createBitmap(picture, 0, (picture.height - tall) / 2, picture.width, tall)
+        canvas.drawBitmap(blur(middle, 3), null, android.graphics.Rect(0, 0, width, height), smooth)
+        canvas.drawColor(android.graphics.Color.argb(110, 0, 0, 0))
+        // A little room above and below, so the slow zoom never cuts it
+        val high = height * 0.92f
+        val wide = high * picture.width / picture.height
+        val left = (width - wide) / 2
+        val top = (height - high) / 2
+        canvas.drawBitmap(picture, null, android.graphics.RectF(left, top, left + wide, top + high), smooth)
+        return out
+    }
+
     private fun boxBlur(px: IntArray, w: Int, h: Int, radius: Int, horizontal: Boolean) {
         val lines = if (horizontal) h else w
         val length = if (horizontal) w else h

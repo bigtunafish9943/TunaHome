@@ -49,9 +49,11 @@ class Backdrop(
         const val SOURCE_VIDEOS = 2
         const val SOURCE_APP = 3
         const val SOURCE_DAILY = 4
+        const val SOURCE_IMMICH = 5
         val SOURCE = Look.Choice(
             "bg_source", SOURCE_THEME, intArrayOf(
                 R.string.bg_theme, R.string.bg_picture, R.string.bg_videos, R.string.bg_app, R.string.bg_daily,
+                R.string.bg_immich,
             )
         )
 
@@ -146,6 +148,13 @@ class Backdrop(
         val SHOW_CAPTION = Look.Switch("bg_caption", false)
         val PLAY_VIDEOS = Look.Switch("bg_play_videos", true)
 
+        /** Photos taller than the screen: whole, on a soft copy of themselves, instead of cut to fill. */
+        val TALL_WHOLE = Look.Switch("bg_tall_whole", true)
+
+        private const val IMMICH = "immich:"
+        private const val IMMICH_LOOK_MS = 5L * 60 * 1000
+        private const val IMMICH_RETRY_MS = 60_000L
+
         private const val APP = "bg_app"
         private const val VIDEOS = "bg_videos"
 
@@ -196,6 +205,8 @@ class Backdrop(
 
     private val context: Context = activity.applicationContext
     private val main = Handler(Looper.getMainLooper())
+    /** Immich's answers: kept apart from the timing of the pictures, which [next] clears. */
+    private val answers = Handler(Looper.getMainLooper())
     private var player: ExoPlayer? = null
     private var items: MutableList<Item> = ArrayList()
     private var index = 0
@@ -249,6 +260,7 @@ class Backdrop(
                     }
                 }
             }
+            SOURCE_IMMICH -> playImmich()
             SOURCE_APP -> {
                 val app = WallpaperApps.find(context, app(context))
                 if (app == null) {
@@ -293,6 +305,8 @@ class Backdrop(
         running = false
         generation++
         main.removeCallbacksAndMessages(null)
+        answers.removeCallbacksAndMessages(null)
+        showingKept = false
         player?.release()
         player = null
         video.player = null
@@ -393,6 +407,10 @@ class Backdrop(
     /** Something couldn't be shown: try the next one, unless nothing in the list works. */
     private fun failed() {
         failures++
+        if (SOURCE.get(context) == SOURCE_IMMICH && (failures >= 3 || failures >= items.size)) {
+            immichAway()
+            return
+        }
         if (failures >= items.size) {
             report(R.string.status_nothing_played)
             stop()
@@ -400,6 +418,104 @@ class Backdrop(
             return
         }
         next()
+    }
+
+    // ------------------------------------------------------------------ photos from Immich
+
+    /** The server can't be reached: showing the photos already on the TV meanwhile. */
+    private var showingKept = false
+
+    /** The photos as last listed straight away, then whatever has changed on the server. */
+    private fun playImmich() {
+        val showing = generation
+        items = ArrayList()
+        thread(name = "TunaHome Immich") {
+            val saved = try {
+                Immich.saved(context)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            answers.post {
+                if (showing != generation) return@post
+                if (saved.isNotEmpty()) play(saved.map(::item))
+                lookAtImmich(showing)
+            }
+        }
+    }
+
+    private fun item(photo: Immich.Photo) = Item(IMMICH + photo.id, false, photo.title)
+
+    /** Every few minutes: photos added to the albums (or taken out) since. Sooner while it's away. */
+    private fun lookAtImmich(showing: Int) {
+        if (showing != generation) return
+        thread(name = "TunaHome Immich") {
+            var problem: String? = null
+            if (Immich.isDue()) {
+                try {
+                    Immich.refresh(context)
+                } catch (e: Immich.Failed) {
+                    problem = e.say(context)
+                } catch (e: Exception) {
+                    problem = e.toString()
+                }
+            }
+            val now = Immich.saved(context)
+            answers.post {
+                if (showing != generation) return@post
+                when {
+                    now.isEmpty() -> {
+                        items = ArrayList()
+                        main.removeCallbacksAndMessages(null)
+                        status = problem ?: context.getString(R.string.status_immich_empty)
+                        clear()
+                    }
+                    problem == null -> takeImmich(now)
+                    items.isEmpty() -> play(now.map(::item))
+                }
+                val wait = if (problem == null) IMMICH_LOOK_MS else IMMICH_RETRY_MS
+                answers.postDelayed({ lookAtImmich(showing) }, wait)
+            }
+        }
+    }
+
+    /** The list as it is now, without disturbing the photo on screen. */
+    private fun takeImmich(now: List<Immich.Photo>) {
+        val before = items.mapTo(HashSet()) { it.uri }
+        val fresh = now.map(::item)
+        if (!showingKept && before.size == fresh.size && fresh.all { it.uri in before }) return
+        if (items.isEmpty() || showingKept || items.size == 1) {
+            showingKept = false
+            play(fresh)
+            return
+        }
+        // New photos come up first, so one just added is soon seen
+        val (known, added) = fresh.partition { it.uri in before }
+        val order = if (SHUFFLE.get(context)) added.shuffled() + known.shuffled() else fresh
+        items = order.toMutableList()
+        index = -1
+        if (items.size == 1) next()
+    }
+
+    /** Photos stopped arriving: those kept on the TV, or what's on screen, until it's back. */
+    private fun immichAway() {
+        Immich.lookAgain()
+        val showing = generation
+        val already = showingKept
+        thread(name = "TunaHome Immich") {
+            val kept = if (already) emptyList() else Immich.kept(context)
+            answers.post {
+                if (showing != generation) return@post
+                report(R.string.status_immich_away)
+                showingKept = true
+                if (kept.isNotEmpty()) {
+                    play(kept.map(::item))
+                } else if (image.drawable == null) {
+                    clear()
+                }
+                answers.removeCallbacksAndMessages(null)
+                answers.postDelayed({ lookAtImmich(showing) }, IMMICH_RETRY_MS)
+            }
+        }
     }
 
     // ------------------------------------------------------------------ pictures
@@ -418,13 +534,17 @@ class Backdrop(
         }
         thread(name = "TunaHome background picture") {
             // A moving picture (GIF or animated WebP) plays as it is
-            val moving = try {
+            val immich = item.uri.startsWith(IMMICH)
+            val moving = if (immich) null else try {
                 Pictures.animated(context, Uri.parse(item.uri), 1920, 1080)
             } catch (e: Throwable) {
                 null
             }
             val bitmap = if (moving != null) null else try {
-                Pictures.decode(context, Uri.parse(item.uri), 1920, 1080)?.let { soften(it) }
+                val picture = if (immich) Immich.picture(context, item.uri.removePrefix(IMMICH))
+                else Pictures.decode(context, Uri.parse(item.uri), 1920, 1080)
+                val whole = immich && TALL_WHOLE.get(context) && FIT.get(context) == FIT_FILL
+                picture?.let { if (whole) Pictures.framed(it, 1920, 1080) else it }?.let { soften(it) }
             } catch (e: Throwable) {
                 null
             }
@@ -443,8 +563,10 @@ class Backdrop(
 
     private fun pictureShown(drawable: Drawable) {
         failures = 0
-        if (items.isNotEmpty()) {
-            report(R.string.status_picture, index + 1, items.size)
+        if (showingKept) {
+            report(R.string.status_immich_away)
+        } else if (items.isNotEmpty()) {
+            report(R.string.status_picture, maxOf(index, 0) + 1, items.size)
         }
         showDrawable(drawable)
         // The picture covers the screen now, so the video can stop

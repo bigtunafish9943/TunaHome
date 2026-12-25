@@ -89,6 +89,7 @@ internal fun SettingsActivity.backgroundPage() {
                 }
             }
         }
+        Backdrop.SOURCE_IMMICH -> immichRows()
         Backdrop.SOURCE_APP -> {
             val app = WallpaperApps.find(this, Backdrop.app(this))
             row(R.string.bg_which_app, app?.name ?: getString(R.string.bg_no_app)) { chooseWallpaperApp() }
@@ -124,7 +125,14 @@ internal fun SettingsActivity.backgroundPage() {
             choice(R.string.bg_change_every, Backdrop.CHANGE_EVERY)
             switch(R.string.bg_shuffle, Backdrop.SHUFFLE, R.string.bg_shuffle_on, R.string.bg_shuffle_off)
             switch(R.string.bg_slow_zoom, Backdrop.SLOW_ZOOM, R.string.bg_slow_zoom_on, R.string.off)
-            switch(R.string.bg_play_videos, Backdrop.PLAY_VIDEOS, R.string.bg_play_videos_on, R.string.bg_play_videos_off)
+            if (source == Backdrop.SOURCE_IMMICH) {
+                switch(R.string.bg_tall, Backdrop.TALL_WHOLE, R.string.bg_tall_whole, R.string.bg_tall_cut)
+            } else {
+                switch(R.string.bg_play_videos, Backdrop.PLAY_VIDEOS, R.string.bg_play_videos_on, R.string.bg_play_videos_off)
+            }
+        }
+        if (source == Backdrop.SOURCE_IMMICH) {
+            switch(R.string.immich_caption, Backdrop.SHOW_CAPTION, R.string.shown, R.string.hidden)
         }
         if (source == Backdrop.SOURCE_APP || source == Backdrop.SOURCE_DAILY) {
             switch(R.string.bg_caption, Backdrop.SHOW_CAPTION, R.string.shown, R.string.hidden)
@@ -161,17 +169,43 @@ internal fun SettingsActivity.backgroundPage() {
         R.string.set_screensaver,
         getString(if (Screensaver.isChosen(this)) R.string.screensaver_chosen else R.string.screensaver_how)
     ) {
-        try {
-            startActivity(Intent(Settings.ACTION_DREAM_SETTINGS))
-        } catch (e: Exception) {
-            HomeActivity.openTvSettings(this)
+        if (Screensaver.isChosen(this)) {
+            openSaverSettings()
+        } else {
+            // With Control the TV set up TunaHome can choose itself; otherwise the TV's own settings do it
+            val app = applicationContext
+            thread(name = "TunaHome screen saver") {
+                val done = Screensaver.choose(app)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (done) {
+                        Toast.makeText(this, R.string.screensaver_now, Toast.LENGTH_LONG).show()
+                        build()
+                    } else {
+                        openSaverSettings()
+                    }
+                }
+            }
         }
+    }
+}
+
+private fun SettingsActivity.openSaverSettings() {
+    try {
+        startActivity(Intent(Settings.ACTION_DREAM_SETTINGS))
+    } catch (e: Exception) {
+        HomeActivity.openTvSettings(this)
     }
 }
 
 internal fun SettingsActivity.chooseBackground() {
     val names = Backdrop.SOURCE.names.map { getString(it) }
     chooseOne(getString(R.string.set_background), names, Backdrop.SOURCE.get(this)) { which ->
+        if (which == Backdrop.SOURCE_IMMICH && Immich.chosen(this).isEmpty()) {
+            // Nothing to show yet: the server or the albums first (choosing albums makes it the background)
+            if (Immich.isSetUp(this)) immichAlbums() else immichServer()
+            return@chooseOne
+        }
         if (which == Backdrop.SOURCE_APP) {
             val installed = WallpaperApps.installed(this)
             if (installed.isEmpty()) {

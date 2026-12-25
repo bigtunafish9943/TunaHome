@@ -415,12 +415,89 @@ after=$(start_time); sleep 3; after2=$(start_time)
 echo "Cold start: ${before}ms, ${before2}ms without the profile; ${after}ms, ${after2}ms with it"
 sleep 3
 
+# Photos from an Immich server: a stand-in for one runs here (the emulator reaches it at 10.0.2.2),
+# connected and an album chosen through the phone page as someone would, on each version's way of
+# listing an album. Photos outside the album must never be asked for, whatever the server answers.
+here=$(dirname "$0")
+python3 "$here/fake-immich.py" 2283 > "$OUT/fake-immich.txt" 2>&1 &
+immich_server=$!
+trap 'kill $immich_server 2>/dev/null' EXIT
+fake() { curl -s --max-time 10 "http://127.0.0.1:2283/$1"; }
+immich() { curl -s --max-time 60 -X POST -H "X-Token: $token" -d "$1" http://127.0.0.1:8686/api/immich; }
+# What's on screen, looked at a few times (lightning or a fade can be in the way): green is the album
+album_shows() {
+  local c=""
+  for i in 1 2 3 4 5; do
+    c=$(adb exec-out screencap | python3 "$here/screen-colours.py")
+    echo "  screen: $c" >&2
+    [ "$(sed -E 's/green=([0-9]+).*/\1/' <<< "$c")" -ge "${1:-25}" ] && [ "$(sed -E 's/.*magenta=([0-9]+)/\1/' <<< "$c")" -lt 5 ] && return 0
+    sleep 3
+  done
+  return 1
+}
+immich_failed=0
+im() {
+  if [ "$2" = ok ]; then echo "IMMICH ok:     $1"; else echo "IMMICH FAILED: $1: $2"; immich_failed=1; fi
+}
+album=11111111-1111-4111-8111-111111111111
+home phone_setup; sleep 5
+adb shell uiautomator dump /sdcard/phone.xml > /dev/null 2>&1
+code=$(adb shell cat /sdcard/phone.xml | tr -d '\r' | grep -oE 'text="[0-9]{6}"' | grep -oE "[0-9]{6}" | head -1)
+adb forward tcp:8686 tcp:8686 > /dev/null || true
+token=$(curl -s --max-time 10 -X POST -d "{\"code\":\"$code\"}" http://127.0.0.1:8686/api/login | sed -E 's/.*"token":"([^"]+)".*/\1/')
+[ -n "$code" ] && [ -n "$token" ] && im "the phone page signs in" ok || im "the phone page signs in" "code '$code'"
+r=$(immich '{"do":"connect","address":"10.0.2.2","key":"no-such-key"}'); grep -q "know that API key" <<< "$r" && im "a wrong key is said to be wrong" ok || im "a wrong key is said to be wrong" "$r"
+r=$(immich '{"do":"connect","address":"10.0.2.2:1","key":"good-key"}'); grep -q "answer" <<< "$r" && im "no server there is said" ok || im "no server there is said" "$r"
+for v in 2.7 3.0 3.4 4.0; do
+  fake "__set?version=$v" > /dev/null
+  # (typed without http or the port on one, pasted from a browser on another)
+  case $v in 2.7) typed="10.0.2.2" ;; 3.0) typed="http://10.0.2.2:2283/photos" ;; *) typed="10.0.2.2:2283" ;; esac
+  r=$(immich "{\"do\":\"connect\",\"address\":\"$typed\",\"key\":\"good-key\"}")
+  if grep -q '"TV wall"' <<< "$r" && grep -q '"Shared with me"' <<< "$r" && ! grep -q "good-key" <<< "$r"; then im "Immich $v: connects and lists the albums" ok; else im "Immich $v: connects and lists the albums" "$r"; fi
+  r=$(immich "{\"do\":\"pick\",\"ids\":[\"$album\"]}")
+  grep -q '"photos":3[,}]' <<< "$r" && im "Immich $v: the album's 3 photos, not its video" ok || im "Immich $v: the album's 3 photos, not its video" "$r"
+done
+fake "__set?rogue=1" > /dev/null
+r=$(immich "{\"do\":\"pick\",\"ids\":[\"$album\"]}"); grep -q "outside the album" <<< "$r" && im "a server that ignores the album: nothing of it used" ok || im "a server that ignores the album: nothing of it used" "$r"
+fake "__set?rogue=0" > /dev/null
+immich '{"do":"connect","address":"10.0.2.2","key":"small-key"}' > /dev/null
+r=$(immich "{\"do\":\"pick\",\"ids\":[\"$album\"]}"); grep -q "asset.read" <<< "$r" && im "a key that may not list photos: which permission is missing" ok || im "a key that may not list photos: which permission is missing" "$r"
+immich '{"do":"connect","address":"10.0.2.2","key":"good-key"}' > /dev/null
+immich "{\"do\":\"pick\",\"ids\":[\"$album\"]}" > /dev/null
+key KEYCODE_BACK
+adb shell am start -n "$PKG/.HomeActivity" > /dev/null
+shot 30-immich-home 8
+album_shows && im "the album is behind the home screen" ok || im "the album is behind the home screen" "not on screen"
+# The settings for it, and the key nowhere to be read
+home settings_page background; shot 31-immich-settings 4
+adb shell uiautomator dump /sdcard/immich.xml > /dev/null 2>&1
+has "TV wall" adb shell cat /sdcard/immich.xml && im "settings show the album" ok || im "settings show the album" "not there"
+key KEYCODE_BACK
+has "good-key" adb logcat -d && im "the key isn't in the TV's log" "it is" || im "the key isn't in the TV's log" ok
+# A photo added to the album: on the TV without anyone touching it
+fake "__set?add=77" > /dev/null
+adb shell am force-stop "$PKG"; sleep 2
+adb shell am start -n "$PKG/.HomeActivity" > /dev/null
+arrived="didn't come in 100 seconds"
+for i in $(seq 20); do sleep 5; has "aaaaaaaa-0000-4000-8000-000000000077/thumbnail" fake __log && { arrived=ok; break; }; done
+im "a photo added to the album comes up by itself" "$arrived"
+fake __log > "$OUT/immich-asked.txt"
+grep -q "bbbbbbbb" "$OUT/immich-asked.txt" && im "no photo outside the album was ever asked for" "$(grep -m1 bbbbbbbb "$OUT/immich-asked.txt")" || im "no photo outside the album was ever asked for" ok
+
 # The screen saver, as the TV would start it
 adb shell settings put secure screensaver_components "$PKG/.Screensaver" || true
 if adb shell am start -n com.android.systemui/.Somnambulator > /dev/null 2>&1; then
   shot 19-screen-saver 8
+  album_shows 50 && im "the album is on the screen saver" ok || im "the album is on the screen saver" "not on screen"
   key KEYCODE_BACK
 fi
+
+# The server switched off: the photos already on the TV go on
+kill $immich_server 2>/dev/null; wait $immich_server 2>/dev/null
+adb shell am force-stop "$PKG"; sleep 2
+adb shell am start -n "$PKG/.HomeActivity" > /dev/null; sleep 12
+album_shows && im "with the server off, photos on the TV still show" ok || im "with the server off, photos on the TV still show" "not on screen"
+shot 32-immich-server-off 1
 
 # Anything TunaHome said while it ran, for reading if something looks wrong
 adb logcat -d > "$OUT/logcat.txt" || true
@@ -438,6 +515,10 @@ if grep -q "ANR in $PKG" "$OUT/logcat.txt"; then
   problems=1
 fi
 if [ "$phone_ok" = 0 ]; then
+  problems=1
+fi
+if [ "$immich_failed" = 1 ]; then
+  echo "Photos from Immich: something did NOT work (see IMMICH FAILED above)"
   problems=1
 fi
 if [ "$switched" = 0 ]; then
