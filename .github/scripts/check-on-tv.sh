@@ -498,6 +498,16 @@ adb shell am force-stop "$PKG"; sleep 2
 adb shell am start -n "$PKG/.HomeActivity" > /dev/null; sleep 12
 album_shows && im "with the server off, photos on the TV still show" ok || im "with the server off, photos on the TV still show" "not on screen"
 shot 32-immich-server-off 1
+# Many photos one after another, as a screen saver left on all night shows them: the ones already
+# seen are let go of (each is about 12 MB)
+memory() { adb shell dumpsys meminfo "$PKG" | tr -d '\r' | grep -m1 -oE "TOTAL( PSS)?:? +[0-9]+" | grep -oE "[0-9]+$"; }
+m1=$(memory)
+for i in $(seq 30); do home next_background 2>/dev/null; sleep 1.3; done
+sleep 4
+m2=$(memory)
+echo "  memory: ${m1:-?} KB, after 30 more photos ${m2:-?} KB"
+if [ -n "$m1" ] && [ -n "$m2" ] && [ $((m2 - m1)) -lt 120000 ]; then im "photos already shown don't pile up in memory" ok; else im "photos already shown don't pile up in memory" "$m1 KB, then $m2 KB"; fi
+album_shows && im "and the album is still showing" ok || im "and the album is still showing" "not on screen"
 
 echo "== Immich, as TunaHome said it:"; adb logcat -d -s TunaHome | grep -E "Immich|Background" | tail -12 | cut -c1-200
 

@@ -613,7 +613,10 @@ class Backdrop(
             image.alpha = 0f
             image.animate().alpha(1f).setDuration(600).start()
         } else {
-            val fade = TransitionDrawable(arrayOf(old.current ?: old, drawable))
+            // Only the picture on screen, not the fade that brought it in: that one still holds the
+            // picture before it, and so on back, until the TV's memory is full of old pictures
+            val from = if (old is TransitionDrawable) old.getDrawable(old.numberOfLayers - 1) else old.current ?: old
+            val fade = TransitionDrawable(arrayOf(from, drawable))
             fade.isCrossFadeEnabled = true
             image.setImageDrawable(fade)
             fade.startTransition(800)
