@@ -499,6 +499,8 @@ adb shell am start -n "$PKG/.HomeActivity" > /dev/null; sleep 12
 album_shows && im "with the server off, photos on the TV still show" ok || im "with the server off, photos on the TV still show" "not on screen"
 shot 32-immich-server-off 1
 
+echo "== Immich, as TunaHome said it:"; adb logcat -d -s TunaHome | grep -E "Immich|Background" | tail -12 | cut -c1-200
+
 # Anything TunaHome said while it ran, for reading if something looks wrong
 adb logcat -d > "$OUT/logcat.txt" || true
 adb logcat -d -b crash > "$OUT/crash.txt" || true

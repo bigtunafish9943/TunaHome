@@ -589,7 +589,8 @@ class Backdrop(
         if (!SLOW_ZOOM.get(context) || drawable is Animatable) return
         val base = if (DRIFT.get(context)) 1.1f else 1f
         val far = base * 1.08f
-        image.animate().cancel()
+        // (nothing is cancelled first: that would stop the picture's fade-in with it, and leave it
+        // unseen. The zoom before this one gives way by itself.)
         val target = if (zoomingIn) far else base
         zoomingIn = !zoomingIn
         image.animate().scaleX(target).scaleY(target).setDuration(ms + 800).setInterpolator(android.view.animation.LinearInterpolator()).start()
@@ -616,6 +617,8 @@ class Backdrop(
             fade.isCrossFadeEnabled = true
             image.setImageDrawable(fade)
             fade.startTransition(800)
+            // Fully there, whatever became of an earlier fade-in
+            if (image.alpha < 1f) image.animate().alpha(1f).setDuration(600).start()
         }
     }
 
